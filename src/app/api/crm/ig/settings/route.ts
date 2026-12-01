@@ -23,6 +23,9 @@ import {
   IG_PAGE_TOKEN_KEY,
   IG_USERNAME_KEY,
   IG_VERIFY_TOKEN_KEY,
+  MESSENGER_AUTO_ASK_ENABLED_KEY,
+  MESSENGER_CAPTURE_ENABLED_KEY,
+  MESSENGER_LAST_WEBHOOK_AT_KEY,
   WA_CLOUD_APP_SECRET_KEY,
 } from "@/lib/app-settings";
 import {
@@ -30,15 +33,20 @@ import {
   DEFAULT_IG_API_VERSION,
   getIgConfig,
   listPageSubscriptions,
+  PAGE_SUBSCRIBED_FIELDS,
   subscribePage,
 } from "@/lib/ig/graph";
 import { DEFAULT_IG_FOLLOWUP, DEFAULT_IG_INTRO, DEFAULT_IG_THANKS } from "@/lib/ig/auto-ask";
+import { channelOf } from "@/lib/ig/ingest";
+import type { DmChannel } from "@/lib/ig/webhook";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs"; // node:crypto
 
 /**
- * Settings for Instagram DMs → leads (CRM → Settings → Instagram).
+ * Settings for Instagram and Messenger DMs → leads (CRM → Settings →
+ * Instagram & Messenger). One Page connection serves both channels; each has
+ * its own capture and auto-ask switches.
  *
  * Same conventions as the WhatsApp settings route: tokens never come back in
  * full (a masked hint and a `hasToken` flag instead), and a blank token on
@@ -54,6 +62,17 @@ function mask(value: string | null): string | null {
 
 const RECENT_LIMIT = 25;
 
+async function channelStats(channel: DmChannel, since: Date) {
+  const [contacts, leadsCreated, leadsLinked, inbound24h, autoSent] = await Promise.all([
+    prisma.igContact.count({ where: { channel } }),
+    prisma.igContact.count({ where: { channel, leadId: { not: null }, leadCreated: true } }),
+    prisma.igContact.count({ where: { channel, leadId: { not: null }, leadCreated: false } }),
+    prisma.igMessage.count({ where: { direction: "in", occurredAt: { gte: since }, contact: { channel } } }),
+    prisma.igMessage.count({ where: { direction: "out", sender: "auto", sendStatus: "sent", contact: { channel } } }),
+  ]);
+  return { contacts, leadsCreated, leadsLinked, inbound24h, autoSent };
+}
+
 async function requireSettingsAccess() {
   const { userId, perms } = await getCurrentUserAndPermissions();
   if (!userId || !perms) throw unauthorized();
@@ -66,36 +85,54 @@ export const GET = withApiHandler(async (req: Request) => {
   await requireSettingsAccess();
 
   const read = (k: string) => getSetting(k).catch(() => null);
-  const [pageId, accessToken, pageToken, accountId, username, verifyToken, apiVersion, capture, autoAsk, intro, followUp, thanks, lastWebhookAt, appSecret] =
-    await Promise.all([
-      read(IG_PAGE_ID_KEY),
-      read(IG_ACCESS_TOKEN_KEY),
-      read(IG_PAGE_TOKEN_KEY),
-      read(IG_ACCOUNT_ID_KEY),
-      read(IG_USERNAME_KEY),
-      read(IG_VERIFY_TOKEN_KEY),
-      read(IG_API_VERSION_KEY),
-      read(IG_CAPTURE_ENABLED_KEY),
-      read(IG_AUTO_ASK_ENABLED_KEY),
-      read(IG_AUTO_ASK_INTRO_KEY),
-      read(IG_AUTO_ASK_FOLLOWUP_KEY),
-      read(IG_AUTO_ASK_THANKS_KEY),
-      read(IG_LAST_WEBHOOK_AT_KEY),
-      read(WA_CLOUD_APP_SECRET_KEY),
-    ]);
+  const [
+    pageId,
+    accessToken,
+    pageToken,
+    accountId,
+    username,
+    verifyToken,
+    apiVersion,
+    capture,
+    autoAsk,
+    fbCapture,
+    fbAutoAsk,
+    intro,
+    followUp,
+    thanks,
+    lastWebhookAt,
+    lastMessengerWebhookAt,
+    appSecret,
+  ] = await Promise.all([
+    read(IG_PAGE_ID_KEY),
+    read(IG_ACCESS_TOKEN_KEY),
+    read(IG_PAGE_TOKEN_KEY),
+    read(IG_ACCOUNT_ID_KEY),
+    read(IG_USERNAME_KEY),
+    read(IG_VERIFY_TOKEN_KEY),
+    read(IG_API_VERSION_KEY),
+    read(IG_CAPTURE_ENABLED_KEY),
+    read(IG_AUTO_ASK_ENABLED_KEY),
+    read(MESSENGER_CAPTURE_ENABLED_KEY),
+    read(MESSENGER_AUTO_ASK_ENABLED_KEY),
+    read(IG_AUTO_ASK_INTRO_KEY),
+    read(IG_AUTO_ASK_FOLLOWUP_KEY),
+    read(IG_AUTO_ASK_THANKS_KEY),
+    read(IG_LAST_WEBHOOK_AT_KEY),
+    read(MESSENGER_LAST_WEBHOOK_AT_KEY),
+    read(WA_CLOUD_APP_SECRET_KEY),
+  ]);
 
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [contacts, leadsCreated, leadsLinked, inbound24h, autoSent, recent] = await Promise.all([
-    prisma.igContact.count(),
-    prisma.igContact.count({ where: { leadId: { not: null }, leadCreated: true } }),
-    prisma.igContact.count({ where: { leadId: { not: null }, leadCreated: false } }),
-    prisma.igMessage.count({ where: { direction: "in", occurredAt: { gte: dayAgo } } }),
-    prisma.igMessage.count({ where: { direction: "out", sender: "auto", sendStatus: "sent" } }),
+  const [instagramStats, messengerStats, recent] = await Promise.all([
+    channelStats("instagram", dayAgo),
+    channelStats("messenger", dayAgo),
     prisma.igContact.findMany({
       orderBy: [{ lastInboundAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
       take: RECENT_LIMIT,
       select: {
         id: true,
+        channel: true,
         username: true,
         name: true,
         typedName: true,
@@ -136,12 +173,17 @@ export const GET = withApiHandler(async (req: Request) => {
     appSecretConfigured: !!(appSecret?.trim() || process.env.WA_CLOUD_APP_SECRET),
     captureEnabled: capture === "1",
     autoAskEnabled: autoAsk === "1",
+    messengerCaptureEnabled: fbCapture === "1",
+    messengerAutoAskEnabled: fbAutoAsk === "1",
+    pageFields: PAGE_SUBSCRIBED_FIELDS,
     texts: { intro: intro ?? "", followUp: followUp ?? "", thanks: thanks ?? "" },
     defaults: { intro: DEFAULT_IG_INTRO, followUp: DEFAULT_IG_FOLLOWUP, thanks: DEFAULT_IG_THANKS },
     lastWebhookAt: lastWebhookAt || null,
-    stats: { contacts, leadsCreated, leadsLinked, inbound24h, autoSent },
+    lastMessengerWebhookAt: lastMessengerWebhookAt || null,
+    stats: { instagram: instagramStats, messenger: messengerStats },
     recent: recent.map((c) => ({
       id: c.id,
+      channel: channelOf(c.channel),
       username: c.username,
       name: c.typedName || c.name,
       email: c.email,
@@ -170,6 +212,10 @@ const SaveSchema = z.object({
   apiVersion: z.string().max(10),
   captureEnabled: z.boolean(),
   autoAskEnabled: z.boolean(),
+  // Optional so a page loaded before Messenger existed cannot switch it off
+  // by saving: absent leaves the stored value alone.
+  messengerCaptureEnabled: z.boolean().optional(),
+  messengerAutoAskEnabled: z.boolean().optional(),
   intro: z.string().max(TEXT_MAX),
   followUp: z.string().max(TEXT_MAX),
   thanks: z.string().max(TEXT_MAX),
@@ -203,6 +249,12 @@ export const POST = withApiHandler(async (req: Request) => {
       setSetting(IG_AUTO_ASK_FOLLOWUP_KEY, data.followUp.trim(), userId),
       setSetting(IG_AUTO_ASK_THANKS_KEY, data.thanks.trim(), userId),
     ];
+    if (data.messengerCaptureEnabled !== undefined) {
+      writes.push(setSetting(MESSENGER_CAPTURE_ENABLED_KEY, data.messengerCaptureEnabled ? "1" : "0", userId));
+    }
+    if (data.messengerAutoAskEnabled !== undefined) {
+      writes.push(setSetting(MESSENGER_AUTO_ASK_ENABLED_KEY, data.messengerAutoAskEnabled ? "1" : "0", userId));
+    }
     if (data.accessToken.trim()) writes.push(setSetting(IG_ACCESS_TOKEN_KEY, data.accessToken.trim(), userId));
     // A new token or a different Page invalidates what "Check connection"
     // derived from the old one; leaving it would keep sending as the old Page.

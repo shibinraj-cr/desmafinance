@@ -1,11 +1,12 @@
-# Instagram DMs → CRM leads
+# Instagram & Messenger DMs → CRM leads
 
-When someone DMs the business Instagram account, DesGro stores the message,
-reads the candidate's phone, email, qualification and name out of it, and — the
-moment a phone or email arrives — creates a lead with source **Insta**. If that
-phone or email already belongs to a lead, it is recorded as a **re-inquiry** on
-that lead instead (follow-up task for the owner, supervisor digest), never a
-duplicate.
+When someone DMs the business Instagram account — or messages the Facebook Page
+on Messenger (see [Facebook Messenger](#facebook-messenger)) — DesGro stores the
+message, reads the candidate's phone, email, qualification and name out of it,
+and — the moment a phone or email arrives — creates a lead with source **Insta**
+(or **Messenger**). If that phone or email already belongs to a lead, it is
+recorded as a **re-inquiry** on that lead instead (follow-up task for the owner,
+supervisor digest), never a duplicate.
 
 Optionally, DesGro also **replies** to a new DM asking for the details it still
 needs ("auto-ask").
@@ -16,7 +17,8 @@ inbox over.
 
 Code: `src/lib/ig/` (`webhook.ts` parse → `ingest.ts` store/lead/auto-ask,
 `extract.ts` detail rules, `auto-ask.ts` reply rules, `graph.ts` Meta calls),
-webhook at `/api/crm/ig/webhook`, settings at CRM → Settings → **Instagram**.
+webhook at `/api/crm/ig/webhook`, settings at CRM → Settings → **Instagram &
+Messenger**.
 
 ## One-time Meta setup
 
@@ -101,13 +103,52 @@ ever filled in, never overwritten — on the contact or on the lead. The lead's
 name is replaced by a typed name only while it is still the placeholder DesGro
 gave it. What the rules miss stays readable in the lead's **Instagram** tab.
 
+## Facebook Messenger
+
+Messenger DMs to the same Facebook Page go through the same code, the same
+connection (Page ID, token, verify token) and the same wording. Leads get source
+**Messenger** (seeded by migration `20261201120000`), the lead's tab reads
+**Messenger**, and the channel has its own two switches, so turning it on never
+changes what Instagram does. One person who writes on both channels is two
+contacts — Meta gives them unrelated ids — and their phone or email is what
+lands both on one lead.
+
+Setup, on top of the Instagram setup above:
+
+1. **Token.** The System User token needs `pages_messaging` as well. If it
+   wasn't ticked when the token was made, generate a new one with it and paste
+   it in (step 1 on the settings page), then **Check connection**.
+2. **Webhook.** App Dashboard → Webhooks → choose the **Page** object →
+   Subscribe to this object → the **same** Callback URL and Verify token as
+   Instagram → subscribe **messages**, **messaging_postbacks** and
+   **message_echoes**. If the Page object already has a different callback URL,
+   stop: something else uses it, and pointing it here would cut that off.
+3. **Subscribe the Page again** (button on the settings page). That adds
+   `message_echoes`, which is how DesGro sees a person on the team replying in
+   Messenger — without it auto-ask would keep talking over them.
+4. **Turn off Messenger instant replies / away messages** in Business Suite
+   before switching on Messenger auto-ask, for the same reason as on Instagram.
+5. **Prove it with a role holder first.** Like Instagram, Messenger delivers
+   messages from people without a role on the app only once the app has
+   **Advanced Access to `pages_messaging`** (App Review). Add a colleague's
+   Facebook account as a **Tester** (App roles → Roles), have them accept, then
+   message the Page from it: "Last Messenger delivery" moves and they appear
+   under Recent contacts. That run is also the App Review screencast.
+6. **App Review** for `pages_messaging` (Advanced). The name lookup
+   (first/last name) may also need the "Business Asset User Profile Access"
+   feature; without it contacts just show the name they type.
+7. Switch on **Create leads from Messenger DMs**, then **Auto-ask on Messenger**.
+
 ## Troubleshooting
 
 | Symptom | Cause |
 |---|---|
-| "Last delivery from Meta: never" after a test DM | Page not subscribed (step 6), message access off (step 2), app not Live, or Advanced Access needed (see App Review) |
+| "Last Instagram delivery: never" after a test DM | Page not subscribed (step 6), message access off (step 2), app not Live, or Advanced Access needed (see App Review) |
 | Deliveries arrive but nothing in the list | App secret missing/wrong → every delivery 401s (check the warning) |
 | Contacts show no name/username | Profile lookup refused — token lacks `instagram_manage_messages` |
 | Auto-ask says "couldn't check chat history" | The conversations lookup failed — same permission, or the Page token was not derived (re-run Check connection) |
 | Auto-ask says "another app owns this chat" | A Business Suite automation or chatbot tool is the primary receiver; DesGro only gets standby copies and stays silent |
 | No lead though a number was sent | Lead capture is off, or the number is not 10–15 digits |
+| "Last Messenger delivery: never" | Page object not set up in Webhooks, or the sender has no role and `pages_messaging` is still Standard Access |
+| Messenger contacts show no name | `pages_messaging` missing from the token, or the profile feature isn't approved |
+| Messenger auto-ask never stops when the team replies | `message_echoes` not subscribed — tick it on the Page object and Subscribe the Page again |

@@ -105,7 +105,7 @@ const TABS: { key: TabKey; label: string; icon: string; group: string }[] = [
   { key: "capture", label: "Lead Capture", icon: "sync_alt", group: "Integrations" },
   { key: "whatsapp", label: "Wabis", icon: "forum", group: "Integrations" },
   { key: "wa_module", label: "WhatsApp Inbox", icon: "chat", group: "Integrations" },
-  { key: "instagram", label: "Instagram", icon: "photo_camera", group: "Integrations" },
+  { key: "instagram", label: "Instagram & Messenger", icon: "photo_camera", group: "Integrations" },
   { key: "remarketing", label: "Re-marketing", icon: "campaign", group: "Integrations" },
   { key: "email", label: "Email Sender", icon: "forward_to_inbox", group: "Integrations" },
 ];

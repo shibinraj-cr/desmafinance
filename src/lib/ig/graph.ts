@@ -1,7 +1,8 @@
 /**
- * Instagram messaging through Meta's Graph API, via the Facebook Page the
- * Instagram professional account is linked to ("Instagram API with Facebook
- * Login"). Every call here authenticates with the PAGE access token.
+ * Instagram and Messenger messaging through Meta's Graph API, via the Facebook
+ * Page the Instagram professional account is linked to ("Instagram API with
+ * Facebook Login") — the same Page Messenger DMs are sent to. Every call here
+ * authenticates with the PAGE access token.
  *
  * Nothing in this file throws: a Graph failure is a result the caller reports,
  * and the webhook path in particular must never die on one — the message has
@@ -23,10 +24,13 @@ import {
   IG_CAPTURE_ENABLED_KEY,
   IG_PAGE_ID_KEY,
   IG_PAGE_TOKEN_KEY,
+  MESSENGER_AUTO_ASK_ENABLED_KEY,
+  MESSENGER_CAPTURE_ENABLED_KEY,
 } from "../app-settings";
 import { parseGraphError } from "../wa/cloud-provider";
 import { logger } from "../logger";
 import type { QuickReply } from "./auto-ask";
+import type { DmChannel } from "./webhook";
 
 const GRAPH_HOST = "https://graph.facebook.com";
 export const DEFAULT_IG_API_VERSION = "v24.0";
@@ -38,14 +42,26 @@ export type IgConfig = {
   token: string | null;
   accountId: string | null;
   apiVersion: string;
+  /** Instagram's switches. */
   captureEnabled: boolean;
   autoAskEnabled: boolean;
+  /** Messenger's own switches — see switchesFor. */
+  messengerCaptureEnabled: boolean;
+  messengerAutoAskEnabled: boolean;
+  /** One wording for both channels. */
   texts: { intro: string | null; followUp: string | null; thanks: string | null };
 };
 
+/** Lead capture and auto-ask for one channel. */
+export function switchesFor(cfg: IgConfig, channel: DmChannel): { capture: boolean; autoAsk: boolean } {
+  return channel === "messenger"
+    ? { capture: cfg.messengerCaptureEnabled, autoAsk: cfg.messengerAutoAskEnabled }
+    : { capture: cfg.captureEnabled, autoAsk: cfg.autoAskEnabled };
+}
+
 export async function getIgConfig(): Promise<IgConfig> {
   const read = (k: string) => getSetting(k).catch(() => null);
-  const [pageId, accessToken, pageToken, accountId, version, capture, autoAsk, intro, followUp, thanks] =
+  const [pageId, accessToken, pageToken, accountId, version, capture, autoAsk, fbCapture, fbAutoAsk, intro, followUp, thanks] =
     await Promise.all([
       read(IG_PAGE_ID_KEY),
       read(IG_ACCESS_TOKEN_KEY),
@@ -54,6 +70,8 @@ export async function getIgConfig(): Promise<IgConfig> {
       read(IG_API_VERSION_KEY),
       read(IG_CAPTURE_ENABLED_KEY),
       read(IG_AUTO_ASK_ENABLED_KEY),
+      read(MESSENGER_CAPTURE_ENABLED_KEY),
+      read(MESSENGER_AUTO_ASK_ENABLED_KEY),
       read(IG_AUTO_ASK_INTRO_KEY),
       read(IG_AUTO_ASK_FOLLOWUP_KEY),
       read(IG_AUTO_ASK_THANKS_KEY),
@@ -65,6 +83,8 @@ export async function getIgConfig(): Promise<IgConfig> {
     apiVersion: version?.trim() || DEFAULT_IG_API_VERSION,
     captureEnabled: capture === "1",
     autoAskEnabled: autoAsk === "1",
+    messengerCaptureEnabled: fbCapture === "1",
+    messengerAutoAskEnabled: fbAutoAsk === "1",
     texts: { intro: intro?.trim() || null, followUp: followUp?.trim() || null, thanks: thanks?.trim() || null },
   };
 }
@@ -166,6 +186,14 @@ export async function listPageSubscriptions(
 }
 
 /**
+ * The Page fields our app subscribes to. `message_echoes` is Messenger's: an
+ * Instagram echo rides `messages`, but a Messenger one has its own field, and
+ * without it a person on the team replying in Messenger is invisible — auto-ask
+ * would keep talking over them.
+ */
+export const PAGE_SUBSCRIBED_FIELDS = ["messages", "messaging_postbacks", "message_echoes"] as const;
+
+/**
  * Subscribe our app to the Page's messaging events.
  *
  * The same trap as WhatsApp: a callback URL verified green in the App
@@ -176,7 +204,7 @@ export async function listPageSubscriptions(
 export async function subscribePage(cfg: IgConfig): Promise<{ ok: boolean; detail: string }> {
   if (!cfg.pageId) return { ok: false, detail: "Page ID is not set" };
   const r = await graph(cfg, "POST", `${cfg.pageId}/subscribed_apps`, {
-    query: { subscribed_fields: "messages,messaging_postbacks" },
+    query: { subscribed_fields: PAGE_SUBSCRIBED_FIELDS.join(",") },
   });
   if (!r.ok) {
     logger.warn("ig_page_subscribe_failed", { detail: r.detail.slice(0, 200) });
@@ -185,14 +213,29 @@ export async function subscribePage(cfg: IgConfig): Promise<{ ok: boolean; detai
   return { ok: true, detail: "Subscribed" };
 }
 
-/** Name and username of someone who messaged us (User Profile API). Best-effort. */
-export async function fetchIgProfile(cfg: IgConfig, igsid: string): Promise<{ name: string | null; username: string | null }> {
-  const r = await graph(cfg, "GET", igsid, { query: { fields: "name,username" } });
+/**
+ * Name (and, on Instagram, username) of someone who messaged us — the User
+ * Profile API. Best-effort.
+ *
+ * Messenger has no username, and its documented profile fields are first and
+ * last name; one unsupported field fails the whole request, so each channel
+ * asks only for what it is known to have.
+ */
+export async function fetchDmProfile(
+  cfg: IgConfig,
+  channel: DmChannel,
+  id: string,
+): Promise<{ name: string | null; username: string | null }> {
+  const r = await graph(cfg, "GET", id, { query: { fields: channel === "messenger" ? "first_name,last_name" : "name,username" } });
   if (!r.ok) {
-    logger.info("ig_profile_lookup_failed", { detail: r.detail.slice(0, 200) });
+    logger.info("ig_profile_lookup_failed", { channel, detail: r.detail.slice(0, 200) });
     return { name: null, username: null };
   }
   const o = obj(r.json);
+  if (channel === "messenger") {
+    const name = [str(o.first_name), str(o.last_name)].filter(Boolean).join(" ");
+    return { name: name || null, username: null };
+  }
   return { name: str(o.name), username: str(o.username) };
 }
 
@@ -208,12 +251,13 @@ export async function fetchIgProfile(cfg: IgConfig, igsid: string): Promise<{ na
  */
 export async function hasEarlierConversation(
   cfg: IgConfig,
-  igsid: string,
+  channel: DmChannel,
+  id: string,
   current: { mid: string | null; occurredAt: Date },
 ): Promise<"earlier" | "none" | "unknown"> {
   if (!cfg.pageId) return "unknown";
   const r = await graph(cfg, "GET", `${cfg.pageId}/conversations`, {
-    query: { platform: "instagram", user_id: igsid, fields: "messages.limit(10){id,created_time}" },
+    query: { platform: channel, user_id: id, fields: "messages.limit(10){id,created_time}" },
   });
   if (!r.ok) {
     logger.info("ig_history_check_failed", { detail: r.detail.slice(0, 200) });
@@ -240,17 +284,25 @@ export type IgSendResult = { ok: true; mid: string | null } | { ok: false; detai
 /**
  * Send one text DM, optionally with quick-reply buttons.
  *
- * Only legal inside Instagram's 24-hour window after the candidate's last
- * message — which every auto-ask send is, since it answers a message that
- * arrived seconds ago. If Meta rejects the buttons, the text goes again
- * without them: the question matters, the buttons are a convenience.
+ * Only legal inside the 24-hour window after the candidate's last message —
+ * which every auto-ask send is, since it answers a message that arrived
+ * seconds ago. Messenger requires that to be said (`messaging_type: RESPONSE`);
+ * Instagram does not take the field. If Meta rejects the buttons, the text
+ * goes again without them: the question matters, the buttons are a convenience.
  */
-export async function sendIgText(cfg: IgConfig, igsid: string, text: string, quickReplies?: QuickReply[]): Promise<IgSendResult> {
+export async function sendDmText(
+  cfg: IgConfig,
+  channel: DmChannel,
+  id: string,
+  text: string,
+  quickReplies?: QuickReply[],
+): Promise<IgSendResult> {
   if (!cfg.pageId) return { ok: false, detail: "Page ID is not set" };
   const send = (withButtons: boolean) =>
     graph(cfg, "POST", `${cfg.pageId}/messages`, {
       body: {
-        recipient: { id: igsid },
+        ...(channel === "messenger" ? { messaging_type: "RESPONSE" } : {}),
+        recipient: { id },
         message: withButtons && quickReplies?.length ? { text, quick_replies: quickReplies } : { text },
       },
     });

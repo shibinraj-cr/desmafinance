@@ -4,20 +4,28 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 /**
- * Instagram DMs → leads (CRM → Settings → Instagram).
+ * Instagram and Messenger DMs → leads (CRM → Settings → Instagram & Messenger).
  *
  * Laid out in the order the setup has to happen — connect the Page, point
  * Meta's webhook here and subscribe the Page, then switch capture and auto-ask
  * on — with the proof at the bottom: the last delivery Meta made and the
  * contacts it produced. Phase 0 of the rollout is "a test DM shows up in that
- * list", before either switch is on.
+ * list", before either switch is on. Both channels share the connection and
+ * the wording; each has its own switches.
  *
  * The access token is write-only, as on the WhatsApp card: a masked hint comes
  * back and a blank field keeps what is stored.
  */
 
+type Channel = "instagram" | "messenger";
+
+const CHANNEL_NAME: Record<Channel, string> = { instagram: "Instagram", messenger: "Messenger" };
+
+type Stats = { contacts: number; leadsCreated: number; leadsLinked: number; inbound24h: number; autoSent: number };
+
 type Recent = {
   id: string;
+  channel: Channel;
   username: string | null;
   name: string | null;
   email: string | null;
@@ -48,12 +56,21 @@ type Settings = {
   appSecretConfigured: boolean;
   captureEnabled: boolean;
   autoAskEnabled: boolean;
+  messengerCaptureEnabled: boolean;
+  messengerAutoAskEnabled: boolean;
+  pageFields: string[];
   texts: { intro: string; followUp: string; thanks: string };
   defaults: { intro: string; followUp: string; thanks: string };
   lastWebhookAt: string | null;
-  stats: { contacts: number; leadsCreated: number; leadsLinked: number; inbound24h: number; autoSent: number };
+  lastMessengerWebhookAt: string | null;
+  stats: Record<Channel, Stats>;
   recent: Recent[];
 };
+
+function statsLine(st: Stats | undefined): string {
+  const v = st ?? { contacts: 0, leadsCreated: 0, leadsLinked: 0, inbound24h: 0, autoSent: 0 };
+  return `${v.contacts} contacts · ${v.leadsCreated} new leads · ${v.leadsLinked} matched to existing leads · ${v.inbound24h} DMs in the last 24 h · ${v.autoSent} auto replies sent`;
+}
 
 type SubApp = { name: string | null; id: string | null; fields: string[] };
 
@@ -136,6 +153,8 @@ export function InstagramCard() {
   const [apiVersion, setApiVersion] = useState("");
   const [capture, setCapture] = useState(false);
   const [autoAsk, setAutoAsk] = useState(false);
+  const [fbCapture, setFbCapture] = useState(false);
+  const [fbAutoAsk, setFbAutoAsk] = useState(false);
   const [intro, setIntro] = useState("");
   const [followUp, setFollowUp] = useState("");
   const [thanks, setThanks] = useState("");
@@ -153,6 +172,8 @@ export function InstagramCard() {
       setApiVersion(d.apiVersion);
       setCapture(d.captureEnabled);
       setAutoAsk(d.autoAskEnabled);
+      setFbCapture(d.messengerCaptureEnabled);
+      setFbAutoAsk(d.messengerAutoAskEnabled);
       setIntro(d.texts.intro);
       setFollowUp(d.texts.followUp);
       setThanks(d.texts.thanks);
@@ -192,6 +213,8 @@ export function InstagramCard() {
       apiVersion,
       captureEnabled: capture,
       autoAskEnabled: autoAsk,
+      messengerCaptureEnabled: fbCapture,
+      messengerAutoAskEnabled: fbAutoAsk,
       intro,
       followUp,
       thanks,
@@ -249,28 +272,32 @@ export function InstagramCard() {
   }
 
   const connected = !!s?.accountId;
-  const heard = !!s?.lastWebhookAt;
 
   return (
     <div className="space-y-lg">
       <div className={card + " p-lg space-y-md"}>
         <div className="flex flex-wrap items-center justify-between gap-base">
-          <h3 className="text-h3 text-on-surface">Instagram DMs → Leads</h3>
+          <h3 className="text-h3 text-on-surface">Instagram &amp; Messenger DMs → Leads</h3>
           <div className="flex flex-wrap items-center gap-sm text-label-sm">
             <span className={connected ? "text-primary font-semibold" : "text-on-surface-variant"}>
               {connected ? `Connected: @${s?.username ?? s?.accountId}` : "Not connected"}
             </span>
             <span className="text-on-surface-variant">·</span>
-            <span className={heard ? "text-on-surface" : "text-on-surface-variant"}>
-              Last delivery from Meta: <span className="font-semibold">{ago(s?.lastWebhookAt ?? null)}</span>
+            <span className={s?.lastWebhookAt ? "text-on-surface" : "text-on-surface-variant"}>
+              Last Instagram delivery: <span className="font-semibold">{ago(s?.lastWebhookAt ?? null)}</span>
+            </span>
+            <span className="text-on-surface-variant">·</span>
+            <span className={s?.lastMessengerWebhookAt ? "text-on-surface" : "text-on-surface-variant"}>
+              Last Messenger delivery: <span className="font-semibold">{ago(s?.lastMessengerWebhookAt ?? null)}</span>
             </span>
           </div>
         </div>
         <p className="text-label-sm text-on-surface-variant">
-          When someone DMs the Instagram account, DesGro stores the message and reads their phone, email, qualification
-          and name from it. Once a phone or email arrives, a lead is created with source <b>Insta</b>, or, if that
-          number or email is already a lead, it&apos;s recorded as a re-inquiry on that lead. Your team keeps replying in
-          Business Suite as usual. Setup steps are in <code className="font-mono">INSTAGRAM.md</code>.
+          When someone DMs the Instagram account, or messages the Facebook Page on Messenger, DesGro stores the message
+          and reads their phone, email, qualification and name from it. Once a phone or email arrives, a lead is created
+          with source <b>Insta</b> or <b>Messenger</b>, or, if that number or email is already a lead, it&apos;s recorded
+          as a re-inquiry on that lead. Your team keeps replying in Business Suite as usual. Setup steps are in{" "}
+          <code className="font-mono">INSTAGRAM.md</code>.
         </p>
         {note && <p className="text-label-sm text-primary">{note}</p>}
         {error && <p className="text-label-sm text-error">{error}</p>}
@@ -279,9 +306,9 @@ export function InstagramCard() {
       <div className={card + " p-lg space-y-md"}>
         <h3 className="text-h3 text-on-surface">1. Connect the account</h3>
         <p className="text-label-sm text-on-surface-variant">
-          Through the Facebook Page the Instagram professional account is linked to. Use a System User token, which does
-          not expire, with these permissions: instagram_basic, instagram_manage_messages, pages_manage_metadata,
-          pages_show_list.
+          Through the Facebook Page the Instagram professional account is linked to. Messenger DMs to that Page use the
+          same connection. Use a System User token, which does not expire, with these permissions: instagram_basic,
+          instagram_manage_messages, pages_manage_metadata, pages_show_list, and pages_messaging for Messenger.
         </p>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-base">
           <Field label="Facebook Page ID">
@@ -322,8 +349,10 @@ export function InstagramCard() {
         <h3 className="text-h3 text-on-surface">2. Point Meta&apos;s webhook here</h3>
         <p className="text-label-sm text-on-surface-variant">
           Meta App Dashboard → Webhooks → <b>Instagram</b> → Subscribe to this object. Paste the callback URL and verify
-          token below, then subscribe to the <b>messages</b> field. Then subscribe the Page with the button below.
-          Without that second step, Meta verifies the URL but never delivers a message.
+          token below, then subscribe to the <b>messages</b> field. For Messenger, do the same for the <b>Page</b>{" "}
+          object, with the same URL and token, and subscribe <b>messages</b>, <b>messaging_postbacks</b> and{" "}
+          <b>message_echoes</b>. Then subscribe the Page with the button below ({s?.pageFields.join(", ")}). Without that
+          step, Meta verifies the URL but never delivers a message.
         </p>
         <Field label="Callback URL">
           <code className="block px-md py-sm rounded-lg bg-surface-container-low text-label-sm font-mono break-all">
@@ -380,18 +409,33 @@ export function InstagramCard() {
         <Toggle
           checked={capture}
           onChange={setCapture}
-          label="Create leads from Instagram DMs"
+          label="Create leads from Instagram DMs (source Insta)"
           hint="Messages are stored either way. Switch this on once a test DM shows up in the list below."
         />
+        <Toggle
+          checked={fbCapture}
+          onChange={setFbCapture}
+          label="Create leads from Messenger DMs (source Messenger)"
+          hint="Same rule, for messages to the Facebook Page."
+        />
+        <button type="button" className={primary} disabled={busy} onClick={() => void save()}>
+          Save
+        </button>
       </div>
 
       <div className={card + " p-lg space-y-md"}>
         <h3 className="text-h3 text-on-surface">4. Auto-ask for details</h3>
+        <p className="text-label-sm text-on-surface-variant">
+          Replies to new DMs asking for phone, email and qualification. At most two asks plus one thank-you. Only for
+          chats that start after this is on, never for a chat that already existed. It stops for good once anyone on the
+          team replies, and it never messages someone who is already a lead.
+        </p>
+        <Toggle checked={autoAsk} onChange={setAutoAsk} label="Auto-ask on Instagram" />
         <Toggle
-          checked={autoAsk}
-          onChange={setAutoAsk}
-          label="Reply to new DMs asking for phone, email and qualification"
-          hint="At most two asks plus one thank-you. Only for chats that start after this is on, never for a chat that already existed. It stops for good once anyone on the team replies, and it never messages someone who is already a lead."
+          checked={fbAutoAsk}
+          onChange={setFbAutoAsk}
+          label="Auto-ask on Messenger"
+          hint="Turn off any Messenger instant reply or away message in Business Suite first, or candidates get two replies and DesGro stops after the first."
         />
         <p className="text-label-sm text-on-surface-variant">
           Leave a box blank to use the default shown. Merge fields: <code className="font-mono">{"{first_name}"}</code>,
@@ -416,12 +460,9 @@ export function InstagramCard() {
       <div className={card + " overflow-hidden"}>
         <div className="flex flex-wrap items-center justify-between gap-base px-lg py-md border-b border-outline-variant">
           <div>
-            <h3 className="text-h3 text-on-surface">Recent Instagram contacts</h3>
-            <p className="text-label-sm text-on-surface-variant">
-              {s?.stats.contacts ?? 0} contacts · {s?.stats.leadsCreated ?? 0} new leads · {s?.stats.leadsLinked ?? 0}{" "}
-              matched to existing leads · {s?.stats.inbound24h ?? 0} DMs in the last 24 h · {s?.stats.autoSent ?? 0} auto
-              replies sent
-            </p>
+            <h3 className="text-h3 text-on-surface">Recent contacts</h3>
+            <p className="text-label-sm text-on-surface-variant">Instagram: {statsLine(s?.stats.instagram)}</p>
+            <p className="text-label-sm text-on-surface-variant">Messenger: {statsLine(s?.stats.messenger)}</p>
           </div>
           <button type="button" className={ghost} disabled={loading} onClick={() => void load()}>
             Refresh
@@ -429,7 +470,8 @@ export function InstagramCard() {
         </div>
         {s && s.recent.length === 0 ? (
           <p className="px-lg py-md text-label-sm text-on-surface-variant">
-            No DMs received yet. Send a test DM to the account from a personal Instagram account and refresh.
+            No DMs received yet. Send a test DM to the Instagram account or the Facebook Page from a personal account
+            and refresh.
           </p>
         ) : (
           <div className="overflow-auto">
@@ -448,7 +490,10 @@ export function InstagramCard() {
                   <tr key={r.id} className="border-t border-outline-variant align-top">
                     <td className="px-md py-sm">
                       <div className="text-on-surface">{r.name ?? (r.username ? `@${r.username}` : "Unknown")}</div>
-                      {r.username && r.name && <div className="text-label-sm text-on-surface-variant">@{r.username}</div>}
+                      <div className="text-label-sm text-on-surface-variant">
+                        {CHANNEL_NAME[r.channel]}
+                        {r.username && r.name ? ` · @${r.username}` : ""}
+                      </div>
                     </td>
                     <td className="px-md py-sm text-label-sm">
                       <div>{r.phoneE164 ?? <span className="text-on-surface-variant">no phone</span>}</div>

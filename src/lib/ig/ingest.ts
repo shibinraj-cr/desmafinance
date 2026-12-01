@@ -1,18 +1,21 @@
 /**
- * Instagram DMs → CRM leads.
+ * Instagram and Messenger DMs → CRM leads.
  *
- * Each inbound DM is stored against its sender (IgContact), the details in it
- * are pulled out (src/lib/ig/extract.ts), and the moment a phone or an email is
- * known the contact becomes a lead — a new one stamped source "Insta", or, when
- * the number/email already belongs to a candidate, a re-inquiry on theirs.
- * Then auto-ask (src/lib/ig/auto-ask.ts) decides whether to reply.
+ * Each inbound DM is stored against its sender (IgContact, one per channel and
+ * person), the details in it are pulled out (src/lib/ig/extract.ts), and the
+ * moment a phone or an email is known the contact becomes a lead — a new one
+ * stamped source "Insta" or "Messenger", or, when the number/email already
+ * belongs to a candidate, a re-inquiry on theirs. Then auto-ask
+ * (src/lib/ig/auto-ask.ts) decides whether to reply. The two channels share
+ * every rule; only the switches, the source and the wording differ (CHANNELS).
  *
  * The same two rules as the WhatsApp mirror carry correctness here:
  *
  *   - **Idempotency.** Meta redelivers on any non-2xx and sometimes on a slow
  *     2xx. Messages collide on the unique `providerMessageId`; the lead is
- *     created against a unique `externalKey` (`ig:<igsid>`); the contact's link
- *     to a lead is claimed with a conditional update. A replay is a no-op.
+ *     created against a unique `externalKey` (`ig:<igsid>` / `fb:<psid>`); the
+ *     contact's link to a lead is claimed with a conditional update. A replay
+ *     is a no-op.
  *   - **Never lose a message.** Storage happens first and is the only failure
  *     that asks Meta to redeliver. Everything after it — profile lookup, lead
  *     creation, auto-ask — is best-effort and logged, and re-evaluated on the
@@ -47,30 +50,58 @@ import {
   qualificationQuickReplies,
   renderAutoAskText,
 } from "./auto-ask";
-import { fetchIgProfile, hasEarlierConversation, sendIgText, type IgConfig } from "./graph";
-import type { IgEvent } from "./webhook";
+import { fetchDmProfile, hasEarlierConversation, sendDmText, switchesFor, type IgConfig } from "./graph";
+import type { DmChannel, IgEvent } from "./webhook";
 
-/** Source master DM-created leads are stamped with (seeded by the 20261103120000 migration). */
-export const IG_SOURCE_CODE = "insta";
-export const IG_SOURCE_LABEL = "Insta";
-/** How a re-inquiry from a DM reads on the timeline and in the supervisor digest. */
-const IG_CHANNEL_LABEL = "Instagram DM";
+/**
+ * What differs between the channels. The sources are seeded by migrations
+ * 20261103120000 (Insta) and 20261201120000 (Messenger); `label` is how a
+ * re-inquiry reads on the timeline and in the supervisor digest.
+ */
+export const CHANNELS: Record<
+  DmChannel,
+  { sourceCode: string; sourceLabel: string; label: string; via: string; keyPrefix: string; fallbackName: string }
+> = {
+  instagram: {
+    sourceCode: "insta",
+    sourceLabel: "Insta",
+    label: "Instagram DM",
+    via: "an Instagram DM",
+    keyPrefix: "ig",
+    fallbackName: "Instagram lead",
+  },
+  messenger: {
+    sourceCode: "messenger",
+    sourceLabel: "Messenger",
+    label: "Messenger DM",
+    via: "a Messenger message",
+    keyPrefix: "fb",
+    fallbackName: "Messenger lead",
+  },
+};
 
-/** Lead.externalKey for a lead created from one Instagram contact. */
-export function igLeadExternalKey(igsid: string): string {
-  return `ig:${igsid}`;
+/** A stored contact's channel; rows from before Messenger are all Instagram. */
+export function channelOf(v: string | null | undefined): DmChannel {
+  return v === "messenger" ? "messenger" : "instagram";
+}
+
+/** Lead.externalKey for a lead created from one contact. */
+export function dmLeadExternalKey(channel: DmChannel, id: string): string {
+  return `${CHANNELS[channel].keyPrefix}:${id}`;
 }
 
 /**
- * The "Insta" source row. By code first; by label second, for a deployment
- * where an admin had already made an "Insta" source by hand before the
- * migration ran (it then skipped its own insert rather than duplicate it).
+ * The channel's source row. By code first; by label second, for a deployment
+ * where an admin had already made an "Insta" / "Messenger" source by hand
+ * before the migration ran (it then skipped its own insert rather than
+ * duplicate it).
  */
-export async function resolveInstaSourceId(): Promise<string | null> {
-  const byCode = await prisma.leadPulseSource.findUnique({ where: { code: IG_SOURCE_CODE }, select: { id: true } });
+export async function resolveDmSourceId(channel: DmChannel): Promise<string | null> {
+  const { sourceCode, sourceLabel } = CHANNELS[channel];
+  const byCode = await prisma.leadPulseSource.findUnique({ where: { code: sourceCode }, select: { id: true } });
   if (byCode) return byCode.id;
   const byLabel = await prisma.leadPulseSource.findFirst({
-    where: { label: { equals: IG_SOURCE_LABEL, mode: "insensitive" } },
+    where: { label: { equals: sourceLabel, mode: "insensitive" } },
     select: { id: true },
   });
   return byLabel?.id ?? null;
@@ -78,6 +109,7 @@ export async function resolveInstaSourceId(): Promise<string | null> {
 
 const CONTACT_SELECT = {
   id: true,
+  channel: true,
   igsid: true,
   username: true,
   name: true,
@@ -103,18 +135,23 @@ function isUniqueViolation(e: unknown): boolean {
 }
 
 /** Find the contact, or create it. A lost create race adopts the winner's row. */
-async function findOrCreateContact(igsid: string, firstInboundAt: Date | null): Promise<{ contact: Contact; created: boolean }> {
-  const found = await prisma.igContact.findUnique({ where: { igsid }, select: CONTACT_SELECT });
+async function findOrCreateContact(
+  channel: DmChannel,
+  igsid: string,
+  firstInboundAt: Date | null,
+): Promise<{ contact: Contact; created: boolean }> {
+  const where = { channel_igsid: { channel, igsid } };
+  const found = await prisma.igContact.findUnique({ where, select: CONTACT_SELECT });
   if (found) return { contact: found, created: false };
   try {
     const contact = await prisma.igContact.create({
-      data: { igsid, firstInboundAt, lastInboundAt: firstInboundAt },
+      data: { channel, igsid, firstInboundAt, lastInboundAt: firstInboundAt },
       select: CONTACT_SELECT,
     });
     return { contact, created: true };
   } catch (e) {
     if (!isUniqueViolation(e)) throw e;
-    const winner = await prisma.igContact.findUnique({ where: { igsid }, select: CONTACT_SELECT });
+    const winner = await prisma.igContact.findUnique({ where, select: CONTACT_SELECT });
     if (!winner) throw e;
     return { contact: winner, created: false };
   }
@@ -145,7 +182,7 @@ function leadNameFor(c: Contact): string {
     (c.username ? `@${c.username}` : "") ||
     c.phoneE164 ||
     c.email?.trim() ||
-    "Instagram lead"
+    CHANNELS[channelOf(c.channel)].fallbackName
   );
 }
 
@@ -154,7 +191,8 @@ function leadNameFor(c: Contact): string {
  * lead that already has them. Returns the contact as it stands afterwards.
  */
 async function linkOrCreateLead(contact: Contact, occurredAt: Date, batch: BatchContext): Promise<Contact> {
-  const externalKey = igLeadExternalKey(contact.igsid);
+  const channel = channelOf(contact.channel);
+  const externalKey = dmLeadExternalKey(channel, contact.igsid);
   const emailKey = emailKeyOf(contact.email);
 
   // A lead this contact already created (the link write after it failed) is
@@ -181,7 +219,7 @@ async function linkOrCreateLead(contact: Contact, occurredAt: Date, batch: Batch
       batch.summary.leadsLinked++;
       const ctx = await resolveReInquiryContext();
       const outcome = await recordReInquiry(
-        { leadId: existing.id, source: IG_CHANNEL_LABEL, campaign: null, occurredAt },
+        { leadId: existing.id, source: CHANNELS[channel].label, campaign: null, occurredAt },
         ctx,
       );
       if (outcome) await notifySupervisorOfReInquiries([outcome], ctx, process.env.NEXTAUTH_URL);
@@ -193,7 +231,7 @@ async function linkOrCreateLead(contact: Contact, occurredAt: Date, batch: Batch
   let leadId = own?.id ?? null;
   let name = leadNameFor(contact);
   if (!leadId) {
-    const [defStatus, sourceId] = await Promise.all([resolveDefaultStatus(), resolveInstaSourceId()]);
+    const [defStatus, sourceId] = await Promise.all([resolveDefaultStatus(), resolveDmSourceId(channel)]);
     if (!defStatus) {
       logger.warn("ig_lead_no_status_configured", {});
       return contact;
@@ -227,8 +265,8 @@ async function linkOrCreateLead(contact: Contact, occurredAt: Date, batch: Batch
       await recordLeadActivity({
         leadId: lead.id,
         type: "LEAD_CREATED",
-        summary: contact.username ? `Created from an Instagram DM (@${contact.username})` : "Created from an Instagram DM",
-        metadata: { channel: "instagram", igsid: contact.igsid },
+        summary: `Created from ${CHANNELS[channel].via}${contact.username ? ` (@${contact.username})` : ""}`,
+        metadata: { channel, igsid: contact.igsid },
       });
     }
   }
@@ -283,11 +321,12 @@ async function fillLeadBlanks(leadId: string, contact: Contact): Promise<void> {
 
   await prisma.lead.update({ where: { id: leadId }, data });
   if (renamed) await prisma.igContact.update({ where: { id: contact.id }, data: { leadNameSet: typed } });
+  const channel = channelOf(contact.channel);
   await recordLeadActivity({
     leadId,
     type: "FIELD_UPDATED",
-    summary: `Filled from an Instagram DM: ${filled.join(", ")}`,
-    metadata: { channel: "instagram", fields: filled },
+    summary: `Filled from ${CHANNELS[channel].via}: ${filled.join(", ")}`,
+    metadata: { channel, fields: filled },
   });
 }
 
@@ -300,10 +339,11 @@ async function maybeAutoAsk(
   const { cfg } = batch;
   const c = await prisma.igContact.findUnique({ where: { id: contactId }, select: CONTACT_SELECT });
   if (!c) return;
+  const channel = channelOf(c.channel);
   const missing = missingDetails(c);
 
   const decision = decideAutoAsk({
-    enabled: cfg.autoAskEnabled && !!cfg.pageId && !!cfg.token,
+    enabled: switchesFor(cfg, channel).autoAsk && !!cfg.pageId && !!cfg.token,
     humanRepliedAt: c.humanRepliedAt,
     blocked: c.autoAskBlocked,
     thankedAt: c.thankedAt,
@@ -349,7 +389,7 @@ async function maybeAutoAsk(
     data: { contactId: c.id, direction: "out", sender: "auto", body: text, sendStatus: "sending", occurredAt: now },
     select: { id: true },
   });
-  const sent = await sendIgText(cfg, c.igsid, text, quickReplies);
+  const sent = await sendDmText(cfg, channel, c.igsid, text, quickReplies);
 
   if (sent.ok) {
     batch.summary.autoSent++;
@@ -376,6 +416,7 @@ async function maybeAutoAsk(
 async function ingestInbound(ev: IgEvent, batch: BatchContext): Promise<void> {
   const { cfg, summary } = batch;
   const occurredAt = ev.occurredAt ?? new Date();
+  const switches = switchesFor(cfg, ev.channel);
 
   // A redelivery is a true no-op — checked before anything writes.
   if (ev.mid) {
@@ -386,7 +427,7 @@ async function ingestInbound(ev: IgEvent, batch: BatchContext): Promise<void> {
     }
   }
 
-  const { contact: before, created } = await findOrCreateContact(ev.igsid, occurredAt);
+  const { contact: before, created } = await findOrCreateContact(ev.channel, ev.igsid, occurredAt);
   // First message they ever sent us: a brand-new contact, or one the team
   // wrote to first (an echo made the row, with no inbound yet).
   const firstInbound = created || !before.firstInboundAt;
@@ -421,9 +462,9 @@ async function ingestInbound(ev: IgEvent, batch: BatchContext): Promise<void> {
 
     if (firstInbound && cfg.token) {
       const [profile, history] = await Promise.all([
-        before.username || before.name ? null : fetchIgProfile(cfg, ev.igsid),
-        cfg.autoAskEnabled && !ev.standby && !before.autoAskBlocked
-          ? hasEarlierConversation(cfg, ev.igsid, { mid: ev.mid, occurredAt })
+        before.username || before.name ? null : fetchDmProfile(cfg, ev.channel, ev.igsid),
+        switches.autoAsk && !ev.standby && !before.autoAskBlocked
+          ? hasEarlierConversation(cfg, ev.channel, ev.igsid, { mid: ev.mid, occurredAt })
           : null,
       ]);
       if (profile?.name) contactPatch.name = profile.name;
@@ -446,7 +487,7 @@ async function ingestInbound(ev: IgEvent, batch: BatchContext): Promise<void> {
 
     contact = await prisma.igContact.update({ where: { id: before.id }, data: contactPatch, select: CONTACT_SELECT });
 
-    if (cfg.captureEnabled) {
+    if (switches.capture) {
       if (!contact.leadId && (contact.phoneE164 || emailKeyOf(contact.email))) {
         contact = await linkOrCreateLead(contact, occurredAt, batch);
       } else if (contact.leadId && Object.keys(patch).length > 0) {
@@ -475,7 +516,7 @@ async function ingestEcho(ev: IgEvent, batch: BatchContext): Promise<void> {
     }
   }
 
-  const { contact } = await findOrCreateContact(ev.igsid, null);
+  const { contact } = await findOrCreateContact(ev.channel, ev.igsid, null);
 
   // Ours? An auto-ask row still waiting for its id, with the same text, sent
   // in the last few minutes.

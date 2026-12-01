@@ -4163,9 +4163,9 @@ model WaMessage {
   @@index([mediaStoredAt])
 }
 
-/// One Instagram user who has messaged our business account (CRM → Settings →
-/// Instagram), keyed by the Instagram-scoped id Meta gives them. See
-/// src/lib/ig/ingest.ts.
+/// One person who has messaged our business account — on Instagram, or on the
+/// Facebook Page through Messenger (CRM → Settings → Instagram & Messenger) —
+/// keyed by the id Meta gives them on that channel. See src/lib/ig/ingest.ts.
 ///
 /// The details a candidate types across several DMs are gathered HERE before
 /// any lead exists, because a lead needs a phone or an email to be
@@ -4173,9 +4173,13 @@ model WaMessage {
 /// The lead is created (or an existing one linked) the moment either appears.
 model IgContact {
   id       String  @id @default(cuid())
-  /// Instagram-scoped user id — stable per (user, our account), and the only
-  /// address the Send API takes.
-  igsid    String  @unique
+  /// "instagram" or "messenger". One person who writes on both is two
+  /// contacts: Meta gives them unrelated ids, and their phone/email is what
+  /// brings both onto one lead.
+  channel  String  @default("instagram")
+  /// The channel's user id — Instagram-scoped (IGSID) or Page-scoped (PSID).
+  /// Stable per (user, our account), and the only address the Send API takes.
+  igsid    String
   /// Profile fields from the User Profile API. Best-effort: null when Meta
   /// refused or the lookup timed out.
   username String?
@@ -4224,11 +4228,12 @@ model IgContact {
 
   messages IgMessage[]
 
+  @@unique([channel, igsid])
   @@index([leadId])
   @@index([lastInboundAt])
 }
 
-/// One Instagram DM, either way. Stored even when lead capture is off, so
+/// One Instagram or Messenger DM, either way. Stored even when lead capture is off, so
 /// switching it on later loses nothing that was said.
 model IgMessage {
   id                String    @id @default(cuid())

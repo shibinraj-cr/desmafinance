@@ -90,10 +90,13 @@ export type DetailAccess = {
    */
   canSeeWhatsApp: boolean;
   /**
-   * Show the Instagram tab: the lead came from (or was matched by) an Instagram
-   * DM, and this user may read that conversation (see canSeeLeadInstagram).
+   * Show the DMs tab: the lead came from (or was matched by) an Instagram or
+   * Messenger DM, and this user may read that conversation (see
+   * canSeeLeadInstagram).
    */
   canSeeInstagram: boolean;
+  /** The tab's name: "Instagram", "Messenger" or "Instagram & Messenger". */
+  instagramTabLabel: string;
   /** BDE or CRM admin — may create leads, so may re-enroll an existing candidate. */
   canReEnroll: boolean;
   /**
@@ -486,7 +489,7 @@ export function LeadDetail({
                   : "bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low")
               }
             >
-              Instagram
+              {access.instagramTabLabel}
             </button>
           )}
           {access.canViewHistory && (
@@ -3394,11 +3397,18 @@ type IgPanelMessage = {
   sendStatus: string | null;
   occurredAt: string;
 };
-type IgPanelContact = { id: string; username: string | null; name: string | null; leadCreated: boolean; messages: IgPanelMessage[] };
+type IgPanelContact = {
+  id: string;
+  channel: "instagram" | "messenger";
+  username: string | null;
+  name: string | null;
+  leadCreated: boolean;
+  messages: IgPanelMessage[];
+};
 
 /**
- * The Instagram DMs behind this lead — read-only. Replies happen in Business
- * Suite, from the business account.
+ * The Instagram and Messenger DMs behind this lead — read-only. Replies happen
+ * in Business Suite, from the business account.
  */
 function InstagramPanel({ leadId }: { leadId: string }) {
   const [contacts, setContacts] = useState<IgPanelContact[] | null>(null);
@@ -3421,13 +3431,13 @@ function InstagramPanel({ leadId }: { leadId: string }) {
   }, [leadId]);
 
   if (failed) {
-    return <div className={cardCls + " p-lg text-error text-label-sm"}>Couldn&apos;t load the Instagram messages.</div>;
+    return <div className={cardCls + " p-lg text-error text-label-sm"}>Couldn&apos;t load the messages.</div>;
   }
   if (!contacts) {
     return <div className={cardCls + " p-lg text-on-surface-variant text-label-sm"}>Loading…</div>;
   }
   if (contacts.length === 0) {
-    return <div className={cardCls + " p-lg text-on-surface-variant text-label-sm"}>No Instagram messages for this lead.</div>;
+    return <div className={cardCls + " p-lg text-on-surface-variant text-label-sm"}>No Instagram or Messenger messages for this lead.</div>;
   }
 
   return (
@@ -3436,8 +3446,11 @@ function InstagramPanel({ leadId }: { leadId: string }) {
         <section key={c.id} className={cardCls + " overflow-hidden"}>
           <div className="flex flex-wrap items-center justify-between gap-base px-lg py-md border-b border-outline-variant">
             <div>
-              <h3 className="text-h3 text-on-surface">{c.name ?? (c.username ? `@${c.username}` : "Instagram contact")}</h3>
+              <h3 className="text-h3 text-on-surface">
+                {c.name ?? (c.username ? `@${c.username}` : c.channel === "messenger" ? "Messenger contact" : "Instagram contact")}
+              </h3>
               <p className="text-label-sm text-on-surface-variant">
+                {c.channel === "messenger" ? "Messenger · " : "Instagram · "}
                 {c.username ? `@${c.username} · ` : ""}
                 {c.leadCreated ? "This lead was created from their DMs" : "Matched to this lead from their DMs"}
               </p>
