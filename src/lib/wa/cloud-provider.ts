@@ -114,6 +114,10 @@ export function toCloudRecipient(e164: string): string {
  * positionally, so the map is ordered before it is sent. Sorting numerically
  * matters: a plain string sort puts "10" before "2" and silently shifts every
  * variable after the ninth into the wrong slot.
+ *
+ * `button.<index>.payload` is a QUICK-REPLY button's payload rather than a URL
+ * button's text: Meta echoes it back on the candidate's tap (`button.payload`),
+ * which is how an answer is tied to the exact message it answers.
  */
 export function buildTemplateComponents(params: Record<string, string>): unknown[] {
   if (Object.keys(params).length === 0) return [];
@@ -152,11 +156,21 @@ export function buildTemplateComponents(params: Record<string, string>): unknown
   const RANK: Record<string, number> = { header: 0, body: 1, button: 2 };
   return [...groups.values()]
     .sort((a, b) => (RANK[a.type] ?? 9) - (RANK[b.type] ?? 9) || Number(a.index ?? 0) - Number(b.index ?? 0))
-    .map((group) => ({
-      type: group.type,
-      ...(group.type === "button" ? { sub_type: "url", index: group.index ?? "0" } : {}),
-      parameters: orderSlots(group.slots).map((k) => ({ type: "text", text: group.slots.get(k)! })),
-    }));
+    .map((group) => {
+      if (group.type === "button" && group.slots.has("payload")) {
+        return {
+          type: "button",
+          sub_type: "quick_reply",
+          index: group.index ?? "0",
+          parameters: [{ type: "payload", payload: group.slots.get("payload")! }],
+        };
+      }
+      return {
+        type: group.type,
+        ...(group.type === "button" ? { sub_type: "url", index: group.index ?? "0" } : {}),
+        parameters: orderSlots(group.slots).map((k) => ({ type: "text", text: group.slots.get(k)! })),
+      };
+    });
 }
 
 /**

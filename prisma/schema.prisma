@@ -107,6 +107,7 @@ model User {
   crmDailyReportsReviewed CrmDailyReport[]       @relation("CrmDailyReportReviewer")
   crmDailyReportsUnlocked CrmDailyReport[]       @relation("CrmDailyReportUnlocker")
   crmLeadAssignments      CrmLeadAssignment[]    @relation("CrmLeadAssignmentUser")
+  crmLeadCheckins         CrmLeadCheckin[]       @relation("CrmLeadCheckinUser")
   crmHandoversAssigned    CrmLeadHandover[]      @relation("CrmLeadHandoverBde")
   crmHandoversCreated     CrmLeadHandover[]      @relation("CrmLeadHandoverCreatedBy")
   crmHandoversActioned    CrmLeadHandover[]      @relation("CrmLeadHandoverActionedBy")
@@ -3304,6 +3305,7 @@ model Lead {
   esignRequests         EsignRequest[]
   // One row per time the lead was given to a BDE (the daily lead report's unit).
   contactAssignments    CrmLeadAssignment[]
+  checkins              CrmLeadCheckin[]
   // Handovers this lead was created from ('created') or matched to ('duplicate').
   handovers             CrmLeadHandover[]
 
@@ -3717,12 +3719,68 @@ model CrmLeadAssignment {
   updatedAt        DateTime  @updatedAt
 
   // One row per assignment; makes opening a row idempotent across the inline
+  checkin          CrmLeadCheckin?
+
   // hook and the cron's safety-net pass.
   @@unique([leadId, userId, assignedAt])
   @@index([userId, assignedAt]) // Received on a day
   @@index([userId, contactDueAt]) // due today / carried in
   @@index([contactStatus, contactDueAt]) // the cron: pending past due
   @@index([leadId, endedAt]) // the open row for a lead
+}
+
+/// Lead Handling Check: one WhatsApp check-in per assignment, sent a set time
+/// (default 24 h) after the lead reached an active BDE, asking the candidate
+/// whether the consultant contacted them and whether they are satisfied. The
+/// candidate answers with a quick-reply button. Rules: src/lib/crm-lead-check.ts;
+/// sending and answers: src/lib/crm-lead-check-data.ts.
+///
+/// A row is written the moment a send is attempted (or deliberately skipped),
+/// never before: a check-in still waiting for its time — or for the candidate's
+/// quiet hours to end — has no row yet. The unique `assignmentId` is the claim
+/// that stops two cron ticks messaging the same candidate twice.
+model CrmLeadCheckin {
+  id           String            @id @default(cuid())
+  assignmentId String            @unique
+  assignment   CrmLeadAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  leadId       String
+  lead         Lead              @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// The BDE the candidate is asked about (the assignment's owner).
+  userId       String
+  user         User              @relation("CrmLeadCheckinUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  /// 'sending' (claimed, request in flight) | 'sent' | 'failed' | 'skipped'.
+  /// A row left at 'sending' by a crashed run is never retried: a possible
+  /// missing check-in beats a possible duplicate.
+  status            String    @default("sending")
+  /// Why it was skipped or failed, in words an admin can act on.
+  detail            String?
+  sentAt            DateTime?
+  conversationId    String?
+  /// The template's wamid. Delivery/read state lives on the WaMessage with the
+  /// same id (applyDeliveryStatuses updates it); not copied here.
+  providerMessageId String?   @unique
+
+  /// 'satisfied' | 'need_info' | 'not_contacted'. The first answer counts.
+  answer               String?
+  /// The button's text as the candidate saw it.
+  answerText           String?
+  answeredAt           DateTime?
+  /// Did the CRM already show this BDE contacting the lead (assignment
+  /// `firstContactedAt`) when the candidate answered? With `not_contacted` this
+  /// is the "CRM mismatch" the dashboard flags.
+  crmContactedAtAnswer Boolean?
+  /// Someone dealt with a not-contacted / need-info answer.
+  handledAt            DateTime?
+  handledById          String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, sentAt])
+  @@index([status, sentAt])
+  @@index([answer, handledAt])
+  @@index([leadId])
 }
 
 /// A candidate's personal referral link: https://<domain>/r/<code>. One per
@@ -7259,7 +7317,7 @@ model WaContactLog {
   phoneE164 String
   /// 'marketing' (counts toward the limit) | 'service' (logged, never limited).
   purpose   String
-  /// 'broadcast' | 'drip' | 'reminder' | 'intro'
+  /// 'broadcast' | 'drip' | 'reminder' | 'intro' | 'checkin'
   source    String
   leadId    String?
   sentAt    DateTime @default(now())

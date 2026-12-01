@@ -28,7 +28,7 @@ import { prisma } from "../prisma";
 import { logger } from "../logger";
 
 export type SendPurpose = "marketing" | "service";
-export type SendSource = "broadcast" | "drip" | "reminder" | "intro";
+export type SendSource = "broadcast" | "drip" | "reminder" | "intro" | "checkin";
 
 export const MARKETING_PER_DAY = 1;
 export const MARKETING_PER_WEEK = 3;
