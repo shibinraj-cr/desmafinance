@@ -8,8 +8,12 @@ import { MONTH_LABELS } from "@/lib/period";
  * `defaultPeriod` is the period the page shows when the URL has none (it must
  * match the page's own fallback). With a non-"all" default, picking "All time"
  * writes `period=all` explicitly, since an empty URL would mean the default.
+ * `extraPresets` adds page-specific options above "All time" (e.g. "Latest run").
  */
-export function DateFilter({ defaultPeriod = "all" }: { defaultPeriod?: string } = {}) {
+export function DateFilter({
+  defaultPeriod = "all",
+  extraPresets = [],
+}: { defaultPeriod?: string; extraPresets?: { value: string; label: string }[] } = {}) {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
@@ -56,6 +60,11 @@ export function DateFilter({ defaultPeriod = "all" }: { defaultPeriod?: string }
         className="h-9 px-md rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface text-label-sm font-semibold focus:border-primary focus:ring-2 focus:ring-primary/30 outline-none transition"
         aria-label="Date range filter"
       >
+        {extraPresets.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
         <option value="all">All time</option>
         <option value="fy">FY 2026-27</option>
         <optgroup label="Quarters">

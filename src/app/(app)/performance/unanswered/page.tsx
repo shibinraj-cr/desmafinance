@@ -5,10 +5,22 @@ import { DateFilter } from "@/components/DateFilter";
 import { EmptyNote, PerformanceNoAccess, tdCls, thCls } from "@/components/PerformanceUi";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { canViewTeamPerformancePage, TP_UNANSWERED } from "@/lib/team-performance-rbac";
-import { getUnanswered, resolveRange } from "@/lib/team-performance";
+import { getLastIngestAt, getLatestRunRange, getUnanswered, resolveRange } from "@/lib/team-performance";
 import { fromPrismaDate } from "@/lib/lead-pulse-dates";
 
 export const dynamic = "force-dynamic";
+
+const LATEST = "latest";
+
+function fmtIst(d: Date): string {
+  return d.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
 
 export default async function UnansweredPage({
   searchParams,
@@ -19,13 +31,26 @@ export default async function UnansweredPage({
   if (!perms) redirect("/login");
   if (!canViewTeamPerformancePage(perms, TP_UNANSWERED)) return <PerformanceNoAccess title="Unanswered Queries" />;
 
-  const range = resolveRange(searchParams);
-  const rows = await getUnanswered(range);
+  // No filter → open on the latest scoring run (month-to-date is empty on the 1st,
+  // since the nightly report is dated the night before). "All time" means all time.
+  const period = searchParams.period ?? LATEST;
+  const range =
+    period === LATEST ? await getLatestRunRange() : period === "all" ? null : resolveRange(searchParams);
+  const [rows, lastIngestAt] = await Promise.all([getUnanswered(range), getLastIngestAt()]);
   const neverAnswered = rows.filter((r) => /no staff reply/i.test(r.status)).length;
+  const subtitle = [
+    "No staff reply by 9 AM",
+    range ? range.label : "All time",
+    lastIngestAt ? `Updated ${fmtIst(lastIngestAt)}` : "No data received yet",
+  ].join(" · ");
 
   return (
     <>
-      <TopBar title="Unanswered Queries" subtitle={`No staff reply by 9 AM · ${range.label}`} action={<DateFilter />} />
+      <TopBar
+        title="Unanswered Queries"
+        subtitle={subtitle}
+        action={<DateFilter defaultPeriod={LATEST} extraPresets={[{ value: LATEST, label: "Latest run" }]} />}
+      />
       <div className="p-margin space-y-lg">
         <Section title={`${rows.length} queries${neverAnswered ? ` · ${neverAnswered} never answered` : ""}`}>
           {rows.length === 0 ? (

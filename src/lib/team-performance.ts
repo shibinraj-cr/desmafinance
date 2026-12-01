@@ -148,11 +148,43 @@ export async function getDailySeries(range: DayRange): Promise<DayPoint[]> {
   return out;
 }
 
-export async function getUnanswered(range: DayRange) {
+/** `null` range = all time. */
+export async function getUnanswered(range: DayRange | null) {
   return prisma.perfWaUnanswered.findMany({
-    where: { date: { gte: toPrismaDate(range.start), lte: toPrismaDate(range.end) } },
+    where: range ? { date: { gte: toPrismaDate(range.start), lte: toPrismaDate(range.end) } } : undefined,
     orderBy: [{ date: "desc" }, { queryAt: "desc" }],
   });
+}
+
+/**
+ * Window that opens on the latest scoring run: its report day through today (IST),
+ * so any live rows pushed after it show too. The nightly report is dated the night
+ * it covers (yesterday), so a month-to-date default is empty on the 1st.
+ */
+export function latestRunRange(lastReportDay: string | null, today: string): DayRange {
+  if (!lastReportDay) return { start: today, end: today, label: "No runs yet" };
+  const end = lastReportDay > today ? lastReportDay : today;
+  return { start: lastReportDay, end, label: `Latest run: ${fmtDay(lastReportDay)} night` };
+}
+
+/** Report day of the latest scoring run (every run writes one score row per staff member). */
+export async function getLatestRunRange(): Promise<DayRange> {
+  const [score, unans] = await Promise.all([
+    prisma.perfWaStaffDaily.findFirst({ orderBy: { date: "desc" }, select: { date: true } }),
+    prisma.perfWaUnanswered.findFirst({ orderBy: { date: "desc" }, select: { date: true } }),
+  ]);
+  const last = score ?? unans;
+  return latestRunRange(last ? fromPrismaDate(last.date) : null, todayIst());
+}
+
+/** When the scoring routine last wrote anything, so the page shows whether data is flowing. */
+export async function getLastIngestAt(): Promise<Date | null> {
+  const [a, b] = await Promise.all([
+    prisma.perfWaStaffDaily.aggregate({ _max: { updatedAt: true } }),
+    prisma.perfWaUnanswered.aggregate({ _max: { updatedAt: true } }),
+  ]);
+  const times = [a._max.updatedAt, b._max.updatedAt].filter((d): d is Date => d != null);
+  return times.length ? new Date(Math.max(...times.map((d) => d.getTime()))) : null;
 }
 
 export async function getDailyRows(range: DayRange) {
