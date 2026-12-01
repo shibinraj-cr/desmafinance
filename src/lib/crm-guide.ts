@@ -137,6 +137,13 @@ export type GuideChange = { date: string; section: string; title: string; detail
  */
 export const CRM_GUIDE_CHANGES: GuideChange[] = [
   {
+    date: "2026-12-01",
+    section: "lead-page",
+    title: "Leads from Facebook Messenger",
+    detail:
+      "Messages to DESMA's Facebook Page on Messenger become leads the same way Instagram DMs do: once the candidate shares a phone number or email, a lead is created with source **Messenger**, or, if they're already a lead, it's recorded as a re-inquiry on theirs. The lead has a **Messenger** tab with the chat. Reply from Business Suite, as you do for Instagram.",
+  },
+  {
     date: "2026-11-28",
     section: "inbox",
     title: "Bot replied",
@@ -843,7 +850,10 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
             ["Deal", "**Set deal**, **Enroll**, **Reopen for another service**."],
             ["Consultant / Lead detail", "Who owns the lead and since when; source, service, qualification, linked candidate, and **Referred by** (with the referral reward) for a referred lead."],
             ["Referral link", "The candidate's own link to share, the leads it has brought in, and their referral rewards."],
-            ["Tabs", "**Tasks**, **WhatsApp** (company-number chat), **Instagram** (only for leads from an Instagram DM)."],
+            [
+              "Tabs",
+              "**Tasks**, **WhatsApp** (company-number chat), **Instagram** / **Messenger** (only for leads from an Instagram DM or a Facebook Messenger message — read-only, reply in Business Suite).",
+            ],
           ],
         },
         {
