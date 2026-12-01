@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { extractIgEvents, parseIgTimestamp } from "@/lib/ig/webhook";
+import { channelOfDelivery, extractIgEvents, parseIgTimestamp } from "@/lib/ig/webhook";
 
 const ACCOUNT = "17841400000000001";
 const CANDIDATE = "620000000000001";
@@ -102,9 +102,18 @@ describe("extractIgEvents", () => {
   });
 
   it("ignores other webhook objects and junk", () => {
+    expect(extractIgEvents({ object: "whatsapp_business_account", entry: [{ id: "1", changes: [] }] })).toEqual([]);
     expect(extractIgEvents({ object: "page", entry: [] })).toEqual([]);
     expect(extractIgEvents(null)).toEqual([]);
     expect(extractIgEvents("nope")).toEqual([]);
+  });
+
+  it("tags Instagram deliveries with their channel", () => {
+    const [ev] = extractIgEvents(
+      envelope([{ sender: { id: CANDIDATE }, recipient: { id: ACCOUNT }, timestamp: T, message: { mid: "m1", text: "hi" } }]),
+    );
+    expect(ev.channel).toBe("instagram");
+    expect(channelOfDelivery(envelope([]))).toBe("instagram");
   });
 
   it("returns a batch in the order it happened", () => {
@@ -115,5 +124,70 @@ describe("extractIgEvents", () => {
       ]),
     );
     expect(events.map((e) => e.mid)).toEqual(["a", "b"]);
+  });
+});
+
+describe("extractIgEvents — Messenger (object page)", () => {
+  const PAGE = "720000000000001";
+  const PSID = "25000000000000001";
+
+  function pageEnvelope(messaging: unknown[], extra: Record<string, unknown> = {}) {
+    return { object: "page", entry: [{ id: PAGE, time: T, messaging, ...extra }] };
+  }
+
+  it("reads a Messenger message as channel messenger, keyed on the sender's PSID", () => {
+    const [ev] = extractIgEvents(
+      pageEnvelope([{ sender: { id: PSID }, recipient: { id: PAGE }, timestamp: T, message: { mid: "m_1", text: "hi" } }]),
+    );
+    expect(ev).toMatchObject({ channel: "messenger", kind: "in", igsid: PSID, accountId: PAGE, mid: "m_1", text: "hi" });
+    expect(channelOfDelivery(pageEnvelope([]))).toBe("messenger");
+  });
+
+  it("keys a Messenger echo (message_echoes) on the candidate", () => {
+    const [ev] = extractIgEvents(
+      pageEnvelope([
+        {
+          sender: { id: PAGE },
+          recipient: { id: PSID },
+          timestamp: T,
+          message: { mid: "m_2", text: "Thanks!", is_echo: true, app_id: 263902037430900 },
+        },
+      ]),
+    );
+    expect(ev).toMatchObject({ channel: "messenger", kind: "echo", igsid: PSID });
+  });
+
+  it("reads a Get Started / ice-breaker postback", () => {
+    const [ev] = extractIgEvents(
+      pageEnvelope([{ sender: { id: PSID }, recipient: { id: PAGE }, timestamp: T, postback: { mid: "m_3", title: "Get Started", payload: "GET_STARTED" } }]),
+    );
+    expect(ev).toMatchObject({ channel: "messenger", kind: "in", text: "Get Started" });
+  });
+
+  it("drops deliveries, reads, referrals and opt-ins", () => {
+    expect(
+      extractIgEvents(
+        pageEnvelope([
+          { sender: { id: PSID }, recipient: { id: PAGE }, timestamp: T, delivery: { mids: ["m_1"], watermark: T } },
+          { sender: { id: PSID }, recipient: { id: PAGE }, timestamp: T, read: { watermark: T } },
+          { sender: { id: PSID }, recipient: { id: PAGE }, timestamp: T, referral: { ref: "ad", source: "ADS" } },
+          { sender: { id: PSID }, recipient: { id: PAGE }, timestamp: T, optin: { ref: "x" } },
+        ]),
+      ),
+    ).toEqual([]);
+  });
+
+  it("ignores the Page's non-messaging fields (feed, leadgen) that ride `changes`", () => {
+    expect(
+      extractIgEvents({ object: "page", entry: [{ id: PAGE, time: T, changes: [{ field: "feed", value: { item: "post" } }] }] }),
+    ).toEqual([]);
+  });
+
+  it("flags Messenger standby (another app owns the thread)", () => {
+    const events = extractIgEvents(
+      pageEnvelope([], { standby: [{ sender: { id: PSID }, recipient: { id: PAGE }, timestamp: T, message: { mid: "m_4", text: "hi" } }] }),
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ channel: "messenger", standby: true });
   });
 });

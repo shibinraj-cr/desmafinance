@@ -5,6 +5,7 @@ import { unauthorized, forbidden, notFound } from "@/lib/http-error";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { getCrmAccess } from "@/lib/crm-rbac";
 import { canSeeLeadInstagram } from "@/lib/ig/access";
+import { channelOf } from "@/lib/ig/ingest";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -12,7 +13,7 @@ export const runtime = "nodejs";
 const MESSAGE_LIMIT = 200;
 
 /**
- * GET /api/crm/leads/[id]/ig — the Instagram DMs behind a lead.
+ * GET /api/crm/leads/[id]/ig — the Instagram and Messenger DMs behind a lead.
  *
  * Read-only: replies happen in Business Suite or the Instagram app, not here.
  * Scoped like a WhatsApp thread rather than like the lead — the messages are
@@ -34,6 +35,7 @@ export const GET = withApiHandler(async (_req: Request, { params }: { params: { 
     orderBy: { createdAt: "asc" },
     select: {
       id: true,
+      channel: true,
       username: true,
       name: true,
       leadCreated: true,
@@ -49,6 +51,7 @@ export const GET = withApiHandler(async (_req: Request, { params }: { params: { 
   return NextResponse.json({
     contacts: contacts.map((c) => ({
       id: c.id,
+      channel: channelOf(c.channel),
       username: c.username,
       name: c.name,
       leadCreated: c.leadCreated,

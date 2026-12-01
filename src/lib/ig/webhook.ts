@@ -1,17 +1,22 @@
 /**
- * Reading Meta's Instagram messaging webhook.
+ * Reading Meta's Instagram and Messenger messaging webhooks.
  *
  * Pure: turns the envelope into a flat list of events the ingest understands,
- * and nothing else. Shape (object "instagram", via the Page the account is
- * linked to):
+ * and nothing else. Both channels share one shape — Instagram messaging IS the
+ * Messenger Platform — and differ only in the object and whose id the entry
+ * carries:
  *
- *   { object: "instagram",
- *     entry: [{ id: <our IG account id>, time,
+ *   { object: "instagram" | "page",
+ *     entry: [{ id: <our IG account id | our Page id>, time,
  *               messaging: [{ sender: {id}, recipient: {id}, timestamp,
  *                             message: { mid, text, is_echo?, quick_reply?: {payload},
  *                                        attachments?: [{type}], is_deleted?, is_unsupported? }
- *                           | postback: { mid, title, payload } }],
+ *                           | postback: { mid, title, payload }
+ *                           | delivery | read | reaction | referral | optin … }],
  *               standby?: [ …same shape… ] }] }
+ *
+ * Object "page" is Messenger: DMs to the Facebook Page. Its other fields (feed,
+ * leadgen…) arrive under `changes`, never `messaging`, so they fall through.
  *
  * Three things are load-bearing:
  *
@@ -28,12 +33,19 @@
  *     ride the same envelope and are dropped here.
  */
 
+/** Where a DM was sent: the Instagram account, or the Facebook Page (Messenger). */
+export type DmChannel = "instagram" | "messenger";
+
+/** Webhook object → channel. Anything else is not a DM delivery. */
+const OBJECT_CHANNEL: Record<string, DmChannel> = { instagram: "instagram", page: "messenger" };
+
 export type IgEvent = {
+  channel: DmChannel;
   /** "in" = the candidate wrote; "echo" = the business wrote (us or a person). */
   kind: "in" | "echo";
-  /** The candidate's Instagram-scoped id, whichever side of the message they were on. */
+  /** The candidate's id on the channel (IGSID or PSID), whichever side of the message they were on. */
   igsid: string;
-  /** Our Instagram account id, as Meta put it on the entry. */
+  /** Our Instagram account id, or our Page id for Messenger, as Meta put it on the entry. */
   accountId: string | null;
   mid: string | null;
   text: string | null;
@@ -72,7 +84,7 @@ export function parseIgTimestamp(v: unknown, now: Date = new Date()): Date | nul
   return d;
 }
 
-function eventFrom(raw: unknown, entryAccountId: string | null, standby: boolean): IgEvent | null {
+function eventFrom(raw: unknown, channel: DmChannel, entryAccountId: string | null, standby: boolean): IgEvent | null {
   const ev = asObj(raw);
   if (!ev) return null;
   const senderId = asStr(asObj(ev.sender)?.id);
@@ -95,6 +107,7 @@ function eventFrom(raw: unknown, entryAccountId: string | null, standby: boolean
     const attachments = Array.isArray(message.attachments) ? message.attachments : [];
     const firstType = asStr(asObj(attachments[0])?.type);
     return {
+      channel,
       kind: isEcho ? "echo" : "in",
       igsid,
       accountId: entryAccountId ?? (isEcho ? senderId : recipientId),
@@ -111,6 +124,7 @@ function eventFrom(raw: unknown, entryAccountId: string | null, standby: boolean
   if (postback) {
     if (!senderId || (entryAccountId && senderId === entryAccountId)) return null;
     return {
+      channel,
       kind: "in",
       igsid: senderId,
       accountId: entryAccountId ?? recipientId,
@@ -126,10 +140,17 @@ function eventFrom(raw: unknown, entryAccountId: string | null, standby: boolean
   return null;
 }
 
+/** The channel a delivery belongs to, from its object; null when it is not a DM webhook. */
+export function channelOfDelivery(body: unknown): DmChannel | null {
+  const object = asObj(body)?.object;
+  return typeof object === "string" ? (OBJECT_CHANNEL[object] ?? null) : null;
+}
+
 /** Every message event in one delivery, oldest first. Unknown shapes yield nothing. */
 export function extractIgEvents(body: unknown): IgEvent[] {
   const root = asObj(body);
-  if (!root || root.object !== "instagram" || !Array.isArray(root.entry)) return [];
+  const channel = channelOfDelivery(body);
+  if (!root || !channel || !Array.isArray(root.entry)) return [];
 
   const out: IgEvent[] = [];
   for (const e of root.entry) {
@@ -137,11 +158,11 @@ export function extractIgEvents(body: unknown): IgEvent[] {
     if (!entry) continue;
     const accountId = asStr(entry.id);
     for (const raw of Array.isArray(entry.messaging) ? entry.messaging : []) {
-      const ev = eventFrom(raw, accountId, false);
+      const ev = eventFrom(raw, channel, accountId, false);
       if (ev) out.push(ev);
     }
     for (const raw of Array.isArray(entry.standby) ? entry.standby : []) {
-      const ev = eventFrom(raw, accountId, true);
+      const ev = eventFrom(raw, channel, accountId, true);
       if (ev) out.push(ev);
     }
   }

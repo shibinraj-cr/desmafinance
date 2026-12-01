@@ -4,10 +4,11 @@ import {
   setSetting,
   IG_LAST_WEBHOOK_AT_KEY,
   IG_VERIFY_TOKEN_KEY,
+  MESSENGER_LAST_WEBHOOK_AT_KEY,
   WA_CLOUD_APP_SECRET_KEY,
 } from "@/lib/app-settings";
 import { verifyMetaSignature, WA_SIGNATURE_HEADER } from "@/lib/wa/signature";
-import { extractIgEvents } from "@/lib/ig/webhook";
+import { channelOfDelivery, extractIgEvents } from "@/lib/ig/webhook";
 import { getIgConfig } from "@/lib/ig/graph";
 import { ingestIgEvents } from "@/lib/ig/ingest";
 import { logger } from "@/lib/logger";
@@ -17,7 +18,10 @@ export const runtime = "nodejs";
 export const maxDuration = 30;
 
 /**
- * Instagram messaging webhook (object "instagram") — the only entrance for DMs.
+ * Instagram and Messenger messaging webhook — the only entrance for DMs.
+ * Meta's "Instagram" object (Instagram DMs) and "Page" object (Messenger DMs
+ * to the Facebook Page) both point here, with the same verify token; the
+ * delivery's `object` says which channel it is.
  *
  * Separate from the WhatsApp hook because Meta configures a callback URL per
  * webhook OBJECT, and keeping them apart means a change to one cannot disturb
@@ -48,16 +52,18 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  // The heartbeat behind "last delivery" on the settings page: proof Meta is
-  // sending at all, before the first lead ever appears.
-  await setSetting(IG_LAST_WEBHOOK_AT_KEY, new Date().toISOString()).catch(() => undefined);
-
   let body: unknown = null;
   try {
     body = rawBody.trim() ? (JSON.parse(rawBody) as unknown) : null;
   } catch {
     body = null;
   }
+
+  // The heartbeat behind "last delivery" on the settings page: proof Meta is
+  // sending at all, before the first lead ever appears — one per channel,
+  // since each object is subscribed separately in Meta.
+  const heartbeatKey = channelOfDelivery(body) === "messenger" ? MESSENGER_LAST_WEBHOOK_AT_KEY : IG_LAST_WEBHOOK_AT_KEY;
+  await setSetting(heartbeatKey, new Date().toISOString()).catch(() => undefined);
 
   const events = extractIgEvents(body);
   if (events.length === 0) {

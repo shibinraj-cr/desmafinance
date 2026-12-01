@@ -62,11 +62,20 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
   const lead = await prisma.lead.findUnique({ where: { id: params.id }, include: leadRowInclude });
   if (!lead) notFound();
 
-  // The Instagram tab appears only on a lead that came from (or was matched by)
-  // an Instagram DM, and only for someone allowed to read that conversation.
-  const hasInstagram = canSeeLeadInstagram(access, perms, lead, userId)
-    ? (await prisma.igContact.count({ where: { leadId: lead.id } })) > 0
-    : false;
+  // The DMs tab appears only on a lead that came from (or was matched by) an
+  // Instagram or Messenger DM, and only for someone allowed to read that
+  // conversation. It is named after the channel(s) the DMs came on.
+  const dmChannels = canSeeLeadInstagram(access, perms, lead, userId)
+    ? (
+        await prisma.igContact.findMany({ where: { leadId: lead.id }, distinct: ["channel"], select: { channel: true } })
+      ).map((c) => c.channel)
+    : [];
+  const dmTabLabel = [
+    dmChannels.includes("instagram") ? "Instagram" : null,
+    dmChannels.includes("messenger") ? "Messenger" : null,
+  ]
+    .filter(Boolean)
+    .join(" & ");
 
   const [notes, activities, tasks, statuses, sources, services, qualifications, subStatuses, bdes, parties, emailConfigured, templates, qualityReasons] = await Promise.all([
     prisma.leadNote.findMany({ where: { leadId: params.id }, orderBy: { createdAt: "desc" }, include: noteInclude }),
@@ -289,7 +298,8 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
             canAssign: access.canAssign,
             canViewHistory: access.canViewHistory,
             canSeeWhatsApp: (!WA_UI_ADMIN_ONLY || access.isAdmin) && !isCrmLeadsOnly(perms),
-            canSeeInstagram: hasInstagram,
+            canSeeInstagram: dmChannels.length > 0,
+            instagramTabLabel: dmTabLabel || "Instagram",
             canReEnroll: access.canReEnroll,
             canAddTask: canAddTask(access, lead, userId),
             canAddNote: canAddNote(access, lead, userId),
