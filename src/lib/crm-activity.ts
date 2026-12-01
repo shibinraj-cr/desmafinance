@@ -76,6 +76,11 @@ export const CRM_ACTIVITY_TYPES = [
   // (src/lib/wa/mirror.ts). Attribution evidence only: a new lead carries the
   // ad in its `extra` instead.
   "AD_REFERRAL",
+  // Lead Handling Check (src/lib/crm-lead-check.ts): the 24-hour WhatsApp
+  // question to the candidate, and their answer. Neither is the BDE's work, so
+  // neither moves the lead's activity clock.
+  "LEAD_CHECKIN_SENT",
+  "LEAD_CHECKIN_ANSWER",
 ] as const;
 
 export type CrmActivityType = (typeof CRM_ACTIVITY_TYPES)[number];
@@ -89,6 +94,8 @@ const NON_BUMPING_TYPES: ReadonlySet<CrmActivityType> = new Set<CrmActivityType>
   // Finance paying a candidate is not work on their lead; it must not make a
   // neglected lead look freshly worked.
   "REFERRAL_REWARD",
+  "LEAD_CHECKIN_SENT",
+  "LEAD_CHECKIN_ANSWER",
 ]);
 
 /**

@@ -49,6 +49,14 @@ export type WaInboundMessage = {
    * Optional so the other places that build messages need not mention it.
    */
   adReferral?: WaAdReferral | null;
+  /**
+   * A tapped button's machine value: a template quick reply's `button.payload`
+   * (what we attached at send time, or the button text when we attached none),
+   * or an interactive reply's `id`. Null for anything that is not a tap.
+   */
+  buttonPayload?: string | null;
+  /** The wamid of OUR message this one answers (Meta's `context.id`). */
+  contextId?: string | null;
 };
 
 /**
@@ -285,7 +293,24 @@ function readMessage(raw: Record<string, unknown>): WaInboundMessage {
     leadId: pick(raw, "lead_id", "leadId"),
     unsupportedType: type === "unsupported" ? readUnsupportedType(raw, rawType) : null,
     adReferral: readAdReferral(raw),
+    buttonPayload: readButtonPayload(raw),
+    contextId: (() => {
+      const ctx = asObject(raw.context);
+      return ctx ? pick(ctx, "id", "message_id") : null;
+    })(),
   };
+}
+
+/** See WaInboundMessage.buttonPayload. */
+export function readButtonPayload(raw: Record<string, unknown>): string | null {
+  const button = asObject(raw.button);
+  if (button) {
+    const v = pick(button, "payload");
+    if (v) return v;
+  }
+  const interactive = asObject(raw.interactive);
+  const reply = interactive && asObject(interactive.button_reply);
+  return reply ? pick(reply, "id") : null;
 }
 
 /**

@@ -591,7 +591,19 @@ export async function ingestInboundMessage(
     // notify a consultant that they "replied and are back in Follow-Up" — so
     // somebody rings the person who just asked to be left alone. The opt-out
     // already stops the campaign; this call has nothing left to add.
-    if (conversation.leadId && !isOptOutMessage(msg.body)) {
+    //
+    // A tap on the Lead Handling Check is answered there and goes no further:
+    // "Yes, I'm satisfied" is about the consultant, not a re-marketing "yes".
+    // Best-effort like the rest — a check-in problem must never cost the message.
+    const { handleLeadCheckinReply } = await import("../crm-lead-check-data");
+    const checkinAnswered = await handleLeadCheckinReply({ conversationId: conversation.id, msg }).catch((e) => {
+      logger.error("lead_check_reply_failed", {
+        conversationId: conversation.id,
+        message: e instanceof Error ? e.message : String(e),
+      });
+      return false;
+    });
+    if (!checkinAnswered && conversation.leadId && !isOptOutMessage(msg.body)) {
       const { handleRemarketingReply } = await import("../crm-remarketing");
       await handleRemarketingReply({
         leadId: conversation.leadId,

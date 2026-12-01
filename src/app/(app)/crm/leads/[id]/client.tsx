@@ -218,6 +218,8 @@ const ACTIVITY_ICON: Record<string, string> = {
   ENROLLMENT_NOT_RECEIVED: "money_off",
   ENROLLMENT_EXCEPTION: "gavel",
   AD_REFERRAL: "campaign",
+  LEAD_CHECKIN_SENT: "fact_check",
+  LEAD_CHECKIN_ANSWER: "rate_review",
 };
 
 function Avatar({ name }: { name: string | null }) {
