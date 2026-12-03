@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { PAYMENT_MODES } from "@/lib/catalog";
 import { MultiSelect } from "@/components/MultiSelect";
 import { listParam, applyFilterPatch } from "@/lib/filter-params";
+import { EXP_DOM_LABEL, EXP_DOM_VALUES, expDomParam } from "@/lib/finance-exp-dom";
 
 export type FilterBandCategory = {
   id: string;
@@ -54,6 +55,9 @@ export function FilterBand({
   const partyId = listParam(search.getAll("party"));
   const mode = listParam(search.getAll("mode"));
   const flow = listParam(search.getAll("flow"));
+  const expDom = expDomParam(search.getAll("expdom"));
+  // Only Revenue rows carry EXP/DOM, so the filter has nothing to narrow on Outflow.
+  const expDomDisabled = type === "Expense";
 
   const visibleCategories = useMemo(() => {
     if (!type) return categories.filter((c) => c.isActive);
@@ -107,10 +111,10 @@ export function FilterBand({
   }
 
   const anyActive =
-    category.length > 0 || sub.length > 0 || partyId.length > 0 || mode.length > 0 || flow.length > 0;
+    category.length > 0 || sub.length > 0 || partyId.length > 0 || mode.length > 0 || flow.length > 0 || expDom.length > 0;
 
   function clearAll() {
-    update({ category: null, sub: null, party: null, mode: null, flow: null });
+    update({ category: null, sub: null, party: null, mode: null, flow: null, expdom: null });
   }
 
   return (
@@ -162,6 +166,16 @@ export function FilterBand({
         ]}
         selected={flow}
         onChange={(next) => update({ flow: next })}
+      />
+
+      <MultiSelect
+        title="Filter by EXP / DOM"
+        placeholder="EXP & DOM"
+        disabled={expDomDisabled}
+        disabledHint="EXP / DOM: inflow only"
+        options={EXP_DOM_VALUES.map((v) => ({ value: v, label: EXP_DOM_LABEL[v] }))}
+        selected={expDom}
+        onChange={(next) => update({ expdom: next })}
       />
 
       {anyActive && (
