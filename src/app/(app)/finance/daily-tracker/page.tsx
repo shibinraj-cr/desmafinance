@@ -10,6 +10,7 @@ import { DateFilter } from "@/components/DateFilter";
 import { FilterBand } from "@/components/FilterBand";
 import { listParam, oneOf } from "@/lib/filter-params";
 import { HISTORICAL_LABEL, isHistoricalDate } from "@/lib/finance-historical";
+import { expDomParam, matchesExpDom, storedExpDom } from "@/lib/finance-exp-dom";
 import { DeleteRowButton } from "./delete-button";
 
 export const dynamic = "force-dynamic";
@@ -39,6 +40,8 @@ export default async function DailyTrackerPage({
     party?: string | string[];
     mode?: string | string[];
     flow?: string | string[];
+    /** "DOM" / "EXP" — the GST tag Revenue rows carry. */
+    expdom?: string | string[];
     /** "1" → show only candidate payments from before DesGro, which the
      *  normal ledger view (and every report) leaves out. */
     historical?: string;
@@ -55,6 +58,9 @@ export default async function DailyTrackerPage({
   const partyIds = listParam(searchParams.party);
   const modes = listParam(searchParams.mode);
   const flows = listParam(searchParams.flow);
+  // Only Revenue rows carry EXP/DOM: on the Outflow view the control is off
+  // and a stray ?expdom= is ignored rather than emptying the table.
+  const expDoms = searchParams.type === "Expense" ? [] : expDomParam(searchParams.expdom);
   const historicalView = searchParams.historical === "1";
   const where = {
     deletedAt: null,
@@ -64,6 +70,7 @@ export default async function DailyTrackerPage({
     ...(partyIds.length ? { partyId: oneOf(partyIds) } : {}),
     ...(modes.length ? { paymentMode: oneOf(modes) } : {}),
     ...(flows.length ? { flow: oneOf(flows) } : {}),
+    ...(expDoms.length ? { expDom: oneOf(expDoms) } : {}),
     ...(range.from || range.to
       ? {
           date: {
@@ -142,6 +149,7 @@ export default async function DailyTrackerPage({
     flow?: string;
     partyId?: string | null;
     employeeId?: string | null;
+    expDom?: string | null;
   };
   type UnifiedRow = {
     id: string;
@@ -158,6 +166,7 @@ export default async function DailyTrackerPage({
     flow: string;
     partyId: string | null;
     employeeId: string | null;
+    expDom: string | null;
   };
 
   const approvedRows: UnifiedRow[] = items.map((t) => ({
@@ -175,6 +184,7 @@ export default async function DailyTrackerPage({
     flow: t.flow,
     partyId: t.partyId,
     employeeId: t.employeeId,
+    expDom: t.expDom,
   }));
 
   // Apply the same filter set to pending creates by reading the JSON
@@ -200,6 +210,7 @@ export default async function DailyTrackerPage({
         flow: d.flow ?? "",
         partyId: d.partyId ?? null,
         employeeId: d.employeeId ?? null,
+        expDom: storedExpDom(d.type, d.expDom),
       };
     })
     .filter((r): r is UnifiedRow => r !== null)
@@ -212,6 +223,7 @@ export default async function DailyTrackerPage({
       if (partyIds.length && (!r.partyId || !partyIds.includes(r.partyId))) return false;
       if (modes.length && !modes.includes(r.paymentMode)) return false;
       if (flows.length && !flows.includes(r.flow)) return false;
+      if (!matchesExpDom(expDoms, r.expDom)) return false;
       if (range.from && r.date < range.from) return false;
       if (range.to && r.date >= range.to) return false;
       if (isHistoricalDate(r.date) !== historicalView) return false;
@@ -240,6 +252,7 @@ export default async function DailyTrackerPage({
     partyIds.length > 0 ||
     modes.length > 0 ||
     flows.length > 0 ||
+    expDoms.length > 0 ||
     !!searchParams.period ||
     !!searchParams.from ||
     !!searchParams.to ||
@@ -256,6 +269,8 @@ export default async function DailyTrackerPage({
     for (const v of partyIds) qs.append("party", v);
     for (const v of modes) qs.append("mode", v);
     for (const v of flows) qs.append("flow", v);
+    // EXP/DOM is Revenue-only: kept on All / Inflow, dropped on Outflow.
+    if (extra.type !== "Expense") for (const v of expDoms) qs.append("expdom", v);
     if (historicalView) qs.set("historical", "1");
     for (const [k, v] of Object.entries(extra)) {
       if (v) qs.set(k, v);
@@ -373,6 +388,7 @@ export default async function DailyTrackerPage({
                   <Th>Party</Th>
                   <Th>Description</Th>
                   <Th>Mode</Th>
+                  <Th>EXP/DOM</Th>
                   <Th className="text-right">Amount</Th>
                   <Th>Status</Th>
                   <Th />
@@ -381,7 +397,7 @@ export default async function DailyTrackerPage({
               <tbody>
                 {unified.length === 0 && (
                   <tr>
-                    <td colSpan={11} className="p-lg text-center text-on-surface-variant">
+                    <td colSpan={12} className="p-lg text-center text-on-surface-variant">
                       No transactions match this filter. Click <strong>New</strong> to add one.
                     </td>
                   </tr>
@@ -465,6 +481,15 @@ export default async function DailyTrackerPage({
                       </Td>
                       <Td className="max-w-[220px] truncate">{t.description ?? "—"}</Td>
                       <Td>{t.paymentMode}</Td>
+                      <Td>
+                        {t.expDom ? (
+                          <span className="px-xs py-[2px] rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant">
+                            {t.expDom}
+                          </span>
+                        ) : (
+                          <span className="text-on-surface-variant">—</span>
+                        )}
+                      </Td>
                       <Td className={"text-right font-mono " + (inflow ? "text-green-700" : "text-red-700")}>
                         {(inflow ? "+" : "−") + inrFull(t.amount).slice(1)}
                       </Td>
