@@ -11,6 +11,10 @@ const buildCsp = ({ script = [], img = [], frame = [], connect = [] } = {}) =>
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     ["img-src 'self' data: blob: https://i.ytimg.com", ...img].join(" "),
+    // A WhatsApp voice note that is recorded but not yet sent is played back
+    // from a `blob:` URL the page made itself. Without this, media falls back to
+    // default-src 'self' and the review player cannot load it.
+    "media-src 'self' blob:",
     // Training videos are unlisted YouTube embeds. Without this, frames fall
     // back to default-src 'self' and the player is blocked outright.
     ["frame-src https://www.youtube.com https://www.youtube-nocookie.com", ...frame].join(" "),
