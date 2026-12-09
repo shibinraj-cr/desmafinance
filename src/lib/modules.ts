@@ -385,6 +385,16 @@ export const MODULES: AppModule[] = [
         group: "WHATSAPP",
       },
       {
+        // Lead Handling Check: what candidates answered when WhatsApp asked them,
+        // a day after assignment, whether the consultant contacted them. Every
+        // CRM user (see canSeePage): Admin and Marketing Admin see all BDEs and
+        // the settings; anyone else sees only check-ins about themselves.
+        href: "/crm/lead-check",
+        label: "Lead Check",
+        icon: "fact_check",
+        group: "WHATSAPP",
+      },
+      {
         // Lives beside the inbox rather than in Tools: both are the WhatsApp
         // workspace, and a marketer looking for broadcasts looks under WhatsApp.
         // Page enforces canBulkEmail — the same authority as a bulk email.

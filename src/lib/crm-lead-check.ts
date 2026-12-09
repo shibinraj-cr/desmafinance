@@ -92,8 +92,8 @@ export const LEAD_CHECK_SETTING_KEYS = [
 
 export const DEFAULT_LEAD_CHECK_TEMPLATE = "lead_check_24h:en";
 export const DEFAULT_LEAD_CHECK_DELAY_HOURS = 24;
-const MIN_DELAY_HOURS = 1;
-const MAX_DELAY_HOURS = 72;
+export const LEAD_CHECK_MIN_DELAY_HOURS = 1;
+export const LEAD_CHECK_MAX_DELAY_HOURS = 72;
 
 /** `{first_name}` = the candidate, `{consultant}` = the BDE. */
 export const DEFAULT_LEAD_CHECK_THANKS: Record<CheckinAnswer, string> = {
@@ -131,7 +131,7 @@ export function parseLeadCheckConfig(raw: Partial<Record<string, string | null>>
     since: since && !Number.isNaN(since.getTime()) ? since : null,
     template: raw[LEAD_CHECK_TEMPLATE_KEY]?.trim() || DEFAULT_LEAD_CHECK_TEMPLATE,
     delayHours:
-      Number.isFinite(delay) && delay >= MIN_DELAY_HOURS && delay <= MAX_DELAY_HOURS
+      Number.isFinite(delay) && delay >= LEAD_CHECK_MIN_DELAY_HOURS && delay <= LEAD_CHECK_MAX_DELAY_HOURS
         ? delay
         : DEFAULT_LEAD_CHECK_DELAY_HOURS,
     thanks,
@@ -252,4 +252,40 @@ export function checkinAlert(opts: {
     };
   }
   return null;
+}
+
+// ── Template fit ────────────────────────────────────────────────────────────
+
+/**
+ * What is wrong with a template for this check, in words for the settings
+ * screen; empty when it fits. The engine attaches payloads to buttons 0–2 and
+ * fills {{1}} and {{2}}, so anything else makes Meta reject every send.
+ */
+export function checkinTemplateProblems(
+  t: {
+    status: string;
+    spec: { body: string; headerText: string | null; buttons: { type: string; text: string }[] } | null;
+  } | null,
+): string[] {
+  if (!t) return ["No template with this name and language. Create it in CRM › Templates › WhatsApp, or press Sync there."];
+  const problems: string[] = [];
+  if (t.status !== "APPROVED") problems.push(`Meta has not approved it yet (status: ${t.status}).`);
+  if (!t.spec) return problems;
+  const vars = new Set([...t.spec.body.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => m[1]));
+  if (!vars.has("1") || !vars.has("2") || vars.size !== 2) {
+    problems.push("The body must use exactly two variables: {{1}} for the candidate's name and {{2}} for the consultant's.");
+  }
+  if (t.spec.headerText && /\{\{/.test(t.spec.headerText)) problems.push("The header must not have a variable.");
+  const quick = t.spec.buttons.filter((b) => b.type === "QUICK_REPLY");
+  if (quick.length !== 3 || t.spec.buttons.length !== 3) {
+    problems.push("It needs exactly three quick-reply buttons and no other buttons.");
+  } else {
+    const expected: CheckinAnswer[] = ["satisfied", "need_info", "not_contacted"];
+    quick.forEach((b, i) => {
+      if (answerFromText(b.text) !== expected[i]) {
+        problems.push(`Button ${i + 1} (“${b.text}”) should mean “${CHECKIN_ANSWER_LABEL[expected[i]]}”. The order is satisfied, need more info, not contacted.`);
+      }
+    });
+  }
+  return problems;
 }
