@@ -81,6 +81,12 @@ export const CRM_ACTIVITY_TYPES = [
   // neither moves the lead's activity clock.
   "LEAD_CHECKIN_SENT",
   "LEAD_CHECKIN_ANSWER",
+  // WhatsApp details auto-ask (src/lib/crm-wa-chase.ts): an automatic message
+  // asking a new WhatsApp lead for their details, and the chase ending (a reply,
+  // a stop, or no reply). Automation, not the BDE's work: neither moves the
+  // lead's activity clock.
+  "WA_DETAILS_ASK_SENT",
+  "WA_DETAILS_ASK_ENDED",
 ] as const;
 
 export type CrmActivityType = (typeof CRM_ACTIVITY_TYPES)[number];
@@ -96,6 +102,8 @@ const NON_BUMPING_TYPES: ReadonlySet<CrmActivityType> = new Set<CrmActivityType>
   "REFERRAL_REWARD",
   "LEAD_CHECKIN_SENT",
   "LEAD_CHECKIN_ANSWER",
+  "WA_DETAILS_ASK_SENT",
+  "WA_DETAILS_ASK_ENDED",
 ]);
 
 /**

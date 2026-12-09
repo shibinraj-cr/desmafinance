@@ -3306,6 +3306,7 @@ model Lead {
   // One row per time the lead was given to a BDE (the daily lead report's unit).
   contactAssignments    CrmLeadAssignment[]
   checkins              CrmLeadCheckin[]
+  detailsChase          WaDetailsChase?
   // Handovers this lead was created from ('created') or matched to ('duplicate').
   handovers             CrmLeadHandover[]
 
@@ -3727,6 +3728,55 @@ model CrmLeadAssignment {
   @@index([userId, contactDueAt]) // due today / carried in
   @@index([contactStatus, contactDueAt]) // the cron: pending past due
   @@index([leadId, endedAt]) // the open row for a lead
+}
+
+/// WhatsApp details auto-ask: a lead created by a NEW number messaging the
+/// company WhatsApp is asked for its name, email and qualification at once (free
+/// text, inside the 24-hour window), then followed up with approved templates
+/// every few days. No reply after the last one moves the lead to a configured
+/// stage. Any reply ends it, and the details in the reply fill the lead's blanks.
+/// One row per lead. Rules: src/lib/crm-wa-chase.ts; database side and sweep:
+/// src/lib/crm-wa-chase-data.ts.
+model WaDetailsChase {
+  id             String @id @default(cuid())
+  leadId         String @unique
+  lead           Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  conversationId String
+  phoneE164      String
+  /// The lead's stage when the chase began. The chase stops if it changes.
+  startStatusId  String
+
+  /// 'running' | 'replied' (the candidate answered) | 'moved' (no reply, moved
+  /// to the target stage) | 'stopped' (see stopReason) | 'failed' (a send
+  /// failed; never retried, so nothing is sent twice).
+  status     String  @default("running")
+  stopReason String?
+  /// The last failure or skip, in words an admin can act on.
+  detail     String?
+
+  /// Messages sent: 1 = the first ask, then one per follow-up.
+  sentCount    Int       @default(0)
+  lastSentAt   DateTime?
+  /// When the next follow-up, or the stage move, is due. Null once finished.
+  nextActionAt DateTime?
+
+  repliedAt      DateTime?
+  /// Lead fields filled from the candidate's replies ("name", "email", ...).
+  filledFields   String[]  @default([])
+  /// The one free-text "could you also share …" sent after a partial reply.
+  missingAskedAt DateTime?
+  /// The thank-you sent once every detail is in.
+  thankedAt      DateTime?
+
+  movedAt         DateTime?
+  movedToStatusId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// The sweep's query: running chases whose next action is due.
+  @@index([status, nextActionAt])
+  @@index([conversationId])
 }
 
 /// Lead Handling Check: one WhatsApp check-in per assignment, sent a set time

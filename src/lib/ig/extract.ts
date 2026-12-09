@@ -191,8 +191,17 @@ function isFramingOnly(segment: string): boolean {
  * reason a bare "I am …" is never read as one: "I am interested" and "I am a
  * nurse" are far more common than "I am Anjali". Inside a details message the
  * greeting is trimmed ("Hi, I am Anjali, 98765…" → Anjali).
+ *
+ * `qualificationMarksDetails` lets a named qualification count as the sign of a
+ * details message too. WhatsApp uses it: the phone is already known there, so
+ * an answer to "please share your name, email and qualification" is often just
+ * "Anjali, BSc Nursing", with no number or email to anchor it.
  */
-export function extractTypedName(text: string | null | undefined, options: QualOption[] = []): string | null {
+export function extractTypedName(
+  text: string | null | undefined,
+  options: QualOption[] = [],
+  opts: { qualificationMarksDetails?: boolean } = {},
+): string | null {
   if (!text) return null;
 
   const explicit = text.match(/(?:my\s+name\s+is|\bname\s*(?:is)?\s*[:\-–=])\s*([A-Za-z][A-Za-z .'’]{1,40})/i);
@@ -204,7 +213,10 @@ export function extractTypedName(text: string | null | undefined, options: QualO
     if (name) return name;
   }
 
-  const hasContact = !!extractEmail(text) || !!extractPhone(text);
+  const hasContact =
+    !!extractEmail(text) ||
+    !!extractPhone(text) ||
+    (!!opts.qualificationMarksDetails && !!matchQualification(text, options));
   if (!hasContact) return null;
 
   // Only the FIRST segment that says anything is a name candidate: in
@@ -226,6 +238,7 @@ export function extractTypedName(text: string | null | undefined, options: QualO
 export function extractDetails(
   input: { text: string | null | undefined; quickReplyPayload?: string | null },
   options: QualOption[],
+  opts: { qualificationMarksDetails?: boolean } = {},
 ): ExtractedDetails {
   const phone = extractPhone(input.text);
   const qual = qualificationFromPayload(input.quickReplyPayload, options) ?? matchQualification(input.text, options);
@@ -233,7 +246,7 @@ export function extractDetails(
     email: extractEmail(input.text),
     phone: phone?.raw ?? null,
     phoneE164: phone?.e164 ?? null,
-    typedName: extractTypedName(input.text, options),
+    typedName: extractTypedName(input.text, options, opts),
     qualificationId: qual?.id ?? null,
   };
 }
