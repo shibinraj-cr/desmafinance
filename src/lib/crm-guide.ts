@@ -137,6 +137,13 @@ export type GuideChange = { date: string; section: string; title: string; detail
  */
 export const CRM_GUIDE_CHANGES: GuideChange[] = [
   {
+    date: "2026-12-09",
+    section: "lead-check",
+    title: "Lead Check",
+    detail:
+      "About a day after a lead is assigned to you, DESMA's WhatsApp asks the candidate whether you contacted them, with three buttons: **Satisfied**, **Need more info**, **Not contacted**. **Not contacted** alerts you and the managers and adds a **Call now** task. See your candidates' answers under CRM → **WhatsApp** → **Lead Check**, call back anyone in **Needs action**, then click **Mark handled**.",
+  },
+  {
     date: "2026-12-01",
     section: "lead-page",
     title: "Leads from Facebook Messenger",
@@ -1149,6 +1156,48 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
             "Reassigning a lead restarts its clock for the new owner.",
             "The chime plays only after you've clicked or typed on the page once.",
           ],
+        },
+      ],
+    },
+    {
+      id: "lead-check",
+      title: "Lead Check: candidates rate your first contact",
+      group: "Rules and alerts",
+      pages: ["/crm/lead-check"],
+      summary: `About a day after a lead is assigned to you, DESMA's WhatsApp asks the candidate whether you have contacted them. ${where("/crm/lead-check")} shows what they answered.`,
+      blocks: [
+        {
+          kind: "table",
+          head: ["Button the candidate taps", "What happens"],
+          rows: [
+            ["Satisfied", "Counted toward your satisfaction score. Nothing else to do."],
+            ["Need more info", "You get a notification. Call them back with the details, then click **Mark handled**."],
+            [
+              "Not contacted",
+              "You, the Marketing Admin and the admins get a notification, and a **Call now** task due in an hour is added to the lead. Call right away, log the call, then click **Mark handled**.",
+            ],
+          ],
+        },
+        {
+          kind: "steps",
+          title: "Follow up an answer",
+          items: [
+            `Open ${where("/crm/lead-check")}. **Needs action** lists your candidates who answered **Not contacted** or **Need more info**, the most urgent first.`,
+            "Click the name to open the lead, or **Open chat** to answer on WhatsApp.",
+            "Once you've called them, click **Mark handled** so it leaves the list.",
+          ],
+        },
+        {
+          kind: "tips",
+          items: [
+            "You see only your own candidates, next to the team's numbers. Admins and the Marketing Admin see every consultant.",
+            "**CRM says contacted** means the candidate answered Not contacted, but a call, WhatsApp or email was logged on the lead before that. Check that you reached the right number.",
+            "The best way to score well: contact every new lead the same day, and log every call.",
+          ],
+        },
+        {
+          kind: "warn",
+          items: ["The message goes only to leads that are still open and still with you. A reassigned lead is asked again about its new consultant."],
         },
       ],
     },

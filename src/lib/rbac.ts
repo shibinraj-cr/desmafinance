@@ -197,6 +197,8 @@ export function canSeePage(p: Permissions, href: string): boolean {
     href === "/crm/inbox" ||
     href.startsWith("/crm/inbox/") ||
     href === "/crm/wa-replies" ||
+    // Lead Check scopes itself: a BDE sees only check-ins about them.
+    href === "/crm/lead-check" ||
     // The Broadcast Report, by itself: a consultant sees replies on their own
     // leads. The prefix rule below would otherwise tie it to a /crm/broadcasts
     // grant, which is the bulk-send tool and stays narrow.
