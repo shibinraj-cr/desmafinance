@@ -104,6 +104,13 @@ describe("extractTypedName", () => {
   it("trims greetings and 'I am' off a details message", () => {
     expect(extractTypedName("Hi, I am Anjali, 9876543210", QUALS)).toBe("Anjali");
   });
+  it("lets a qualification mark a details message only when asked to (WhatsApp)", () => {
+    expect(extractTypedName("Anjali, BSc Nursing", QUALS)).toBeNull();
+    expect(extractTypedName("Anjali, BSc Nursing", QUALS, { qualificationMarksDetails: true })).toBe("Anjali");
+    expect(extractTypedName("BSc Nursing\nAnjali Mary", QUALS, { qualificationMarksDetails: true })).toBe("Anjali Mary");
+    // A question that names a qualification is still not a name.
+    expect(extractTypedName("Is BSc Nursing enough for Germany?", QUALS, { qualificationMarksDetails: true })).toBeNull();
+  });
   it("takes nothing from a message without a phone or email (unless labelled)", () => {
     expect(extractTypedName("I am interested", QUALS)).toBeNull();
     expect(extractTypedName("Thomas Cook", QUALS)).toBeNull();

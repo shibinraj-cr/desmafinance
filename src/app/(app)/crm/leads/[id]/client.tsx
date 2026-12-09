@@ -220,6 +220,8 @@ const ACTIVITY_ICON: Record<string, string> = {
   AD_REFERRAL: "campaign",
   LEAD_CHECKIN_SENT: "fact_check",
   LEAD_CHECKIN_ANSWER: "rate_review",
+  WA_DETAILS_ASK_SENT: "contact_mail",
+  WA_DETAILS_ASK_ENDED: "contact_mail",
 };
 
 function Avatar({ name }: { name: string | null }) {

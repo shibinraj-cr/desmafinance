@@ -102,6 +102,13 @@ export type GuideFacts = {
   remarketingCapOn: boolean;
   remarketingOn: boolean;
   remarketingOffsets: number[];
+  /** WhatsApp details auto-ask (src/lib/crm-wa-chase.ts). */
+  waChaseOn: boolean;
+  waChaseFollowUps: number;
+  waChaseGapHours: number;
+  waChaseGraceHours: number;
+  /** Label of the stage a lead moves to when nobody replies; null when unset. */
+  waChaseTargetStage: string | null;
 };
 
 /** `**Label**` marks an on-screen label; the renderer bolds it. */
@@ -136,6 +143,13 @@ export type GuideChange = { date: string; section: string; title: string; detail
  * is the GuideSection id it updates (drives the "Updated" pill).
  */
 export const CRM_GUIDE_CHANGES: GuideChange[] = [
+  {
+    date: "2026-12-09",
+    section: "inbox",
+    title: "New WhatsApp numbers are asked for their details",
+    detail:
+      "When a new number messages the company WhatsApp, DesGro can reply at once asking for the candidate's name, email and qualification, and send a few reminders if they don't answer. Whatever they send is filled into the lead's empty fields by itself. The reminders stop as soon as they reply, or when you reply, call or change the stage. If they never answer, the lead moves to a stage your admin chose.",
+  },
   {
     date: "2026-12-09",
     section: "lead-check",
@@ -419,6 +433,12 @@ const PERMISSION_HELP: Record<string, string> = {
  * (e.g. the sidebar table); which whole sections a viewer gets is
  * visibleSections()'s job.
  */
+/** "2 days", or "36 hours" when it isn't whole days. */
+function waChaseSpan(hours: number): string {
+  const d = hours / 24;
+  return Number.isInteger(d) ? `${d} day${d === 1 ? "" : "s"}` : `${hours} hours`;
+}
+
 export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolean = () => true): GuideSection[] {
   const stage = (code: string, fallback: string) => b(f.stages.find((s) => s.code === code)?.label ?? fallback);
   const NEW = stage("not_yet_started", "New");
@@ -624,6 +644,25 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
             "When a number the CRM has never seen messages the company WhatsApp, a new lead is created by itself, named with the phone number and with source **WA API**. Add the candidate's name once you know it.",
           ],
         },
+        ...(f.waChaseOn
+          ? [
+              {
+                kind: "tips" as const,
+                title: "Automatic ask for details (new WhatsApp numbers)",
+                items: [
+                  "DesGro replies to a new number at once, asking for their **name, email and qualification**. The reply shows in the chat as an automatic message.",
+                  f.waChaseFollowUps > 0
+                    ? `If they don't answer, ${f.waChaseFollowUps} reminder${f.waChaseFollowUps === 1 ? "" : "s"} go${f.waChaseFollowUps === 1 ? "es" : ""} out, one every ${waChaseSpan(f.waChaseGapHours)}.`
+                    : "No reminders are set up, so only the first message goes out.",
+                  "Whatever details they send are copied into the lead's **empty** fields by themselves (a name replaces the phone-number name). Check the timeline: it says what was filled.",
+                  "The reminders stop as soon as the candidate replies, or when you reply on WhatsApp, log a call or change the stage. So if you reach them first, nothing more is sent.",
+                  f.waChaseTargetStage
+                    ? `No reply at all: ${waChaseSpan(f.waChaseGraceHours)} after the last reminder the lead moves to **${f.waChaseTargetStage}**, and its owner is notified.`
+                    : "No reply at all: the lead stays where it is.",
+                ],
+              },
+            ]
+          : []),
         {
           kind: "steps",
           title: "Check nothing is left unanswered",

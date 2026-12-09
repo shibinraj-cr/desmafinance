@@ -48,6 +48,11 @@ const FACTS: GuideFacts = {
   remarketingCapOn: false,
   remarketingOn: true,
   remarketingOffsets: [5, 19, 33, 45],
+  waChaseOn: true,
+  waChaseFollowUps: 3,
+  waChaseGapHours: 48,
+  waChaseGraceHours: 48,
+  waChaseTargetStage: "Contacted but not connected",
 };
 
 const APP_DIR = path.join(__dirname, "..", "src", "app", "(app)");

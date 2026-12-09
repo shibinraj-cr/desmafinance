@@ -621,6 +621,26 @@ export async function ingestInboundMessage(
       () => undefined,
     );
 
+    // Details auto-ask (src/lib/crm-wa-chase.ts). The message that just created
+    // a lead opens the chase — read what it says, ask for the rest; any later
+    // message on a chased thread is a reply that ends it and fills the lead.
+    // Last, and best-effort like every hook above: it may send a WhatsApp, and
+    // nothing it does may cost us the message already stored.
+    if (conversation.leadId) {
+      const leadId = conversation.leadId;
+      const chase = await import("../crm-wa-chase-data");
+      const run: Promise<unknown> =
+        leadCreated && lead?.id === leadId
+          ? chase.startDetailsChase({ leadId, conversationId: conversation.id, phoneE164, msg })
+          : chase.handleDetailsChaseReply({ conversationId: conversation.id, leadId, msg });
+      await run.catch((e) => {
+        logger.error("wa_details_chase_hook_failed", {
+          conversationId: conversation.id,
+          message: e instanceof Error ? e.message : String(e),
+        });
+      });
+    }
+
     return {
       ok: true,
       action: "stored",
