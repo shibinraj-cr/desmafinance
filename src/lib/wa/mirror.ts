@@ -30,6 +30,7 @@ import { recordLeadActivity } from "../crm-activity";
 import { notifyUnownedBroadcastReply } from "../crm-notify";
 import { resolveDefaultStatus } from "../crm-leads";
 import { logger } from "../logger";
+import { recordWhatsAppStop } from "../desma-learn/stop";
 import {
   getSetting,
   WA_MIRROR_AUTOCREATE_KEY,
@@ -391,6 +392,9 @@ export async function ingestInboundMessage(
     // Consent is the one thing worth a redundant write.
     if (isOptOutMessage(msg.body)) {
       await optOutByPhone(phoneE164, msg.body ?? "", msg.occurredAt ?? new Date());
+      // A DESMA LEARN learner's STOP also withdraws their WhatsApp consent, and
+      // DESMA LEARN is told (src/lib/desma-learn/stop.ts). Never throws.
+      await recordWhatsAppStop(phoneE164, msg.occurredAt ?? new Date());
     }
 
     // A redelivery must be a true no-op, and "don't insert the message" is not

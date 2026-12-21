@@ -81,6 +81,9 @@ export const CRM_ACTIVITY_TYPES = [
   // neither moves the lead's activity clock.
   "LEAD_CHECKIN_SENT",
   "LEAD_CHECKIN_ANSWER",
+  // What a DESMA LEARN learner agreed to, changed or withdrew, and a stop
+  // recorded here (src/lib/desma-learn/). The learner's act, not the BDE's work.
+  "CONSENT_CHANGED",
 ] as const;
 
 export type CrmActivityType = (typeof CRM_ACTIVITY_TYPES)[number];
@@ -96,6 +99,7 @@ const NON_BUMPING_TYPES: ReadonlySet<CrmActivityType> = new Set<CrmActivityType>
   "REFERRAL_REWARD",
   "LEAD_CHECKIN_SENT",
   "LEAD_CHECKIN_ANSWER",
+  "CONSENT_CHANGED",
 ]);
 
 /**
