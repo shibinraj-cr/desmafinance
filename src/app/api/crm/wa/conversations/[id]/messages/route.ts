@@ -7,7 +7,7 @@ import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { getCrmAccess } from "@/lib/crm-rbac";
 import { canActOnConversation } from "@/lib/wa/access";
 import { leadOwnersForPhone } from "@/lib/wa/identity";
-import { sendWaMessage, WA_MAX_TEXT_LENGTH } from "@/lib/wa/send";
+import { sendWaMessage, waSendFailureStatus, WA_MAX_TEXT_LENGTH } from "@/lib/wa/send";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -72,8 +72,7 @@ export const POST = withApiHandler(async (req: Request, { params }: { params: { 
   });
 
   if (!result.ok) {
-    const status =
-      result.reason === "session_closed" ? 409 : result.reason === "unsupported" ? 503 : result.reason === "no_conversation" ? 404 : 502;
+    const status = waSendFailureStatus(result.reason);
     return NextResponse.json({ error: result.reason, message: result.detail }, { status });
   }
 

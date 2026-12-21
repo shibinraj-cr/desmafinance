@@ -6,7 +6,7 @@ import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { getCrmAccess } from "@/lib/crm-rbac";
 import { canActOnConversation } from "@/lib/wa/access";
 import { leadOwnersForPhone } from "@/lib/wa/identity";
-import { sendWaVoiceNote } from "@/lib/wa/send";
+import { sendWaVoiceNote, waSendFailureStatus } from "@/lib/wa/send";
 import { remuxToOggOpus, remuxFailureMessage, WA_VOICE_MIME } from "@/lib/wa/audio-remux";
 import { logger } from "@/lib/logger";
 
@@ -102,14 +102,7 @@ export const POST = withApiHandler(async (req: Request, { params }: { params: { 
   });
 
   if (!result.ok) {
-    const status =
-      result.reason === "session_closed"
-        ? 409
-        : result.reason === "unsupported"
-          ? 503
-          : result.reason === "no_conversation"
-            ? 404
-            : 502;
+    const status = waSendFailureStatus(result.reason);
     return NextResponse.json({ error: result.reason, message: result.detail }, { status });
   }
 

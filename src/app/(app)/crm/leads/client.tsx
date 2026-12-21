@@ -1846,9 +1846,9 @@ const SAMPLE_VARS: Record<string, string> = {
   qualification: "BSN",
 };
 
-type BulkProgress = { done: number; sent: number; failed: number; skippedNoEmail: number; skippedRecent: number; skippedCap: number; capReached: boolean };
+type BulkProgress = { done: number; sent: number; failed: number; skippedNoEmail: number; skippedRecent: number; skippedOptedOut: number; skippedCap: number; capReached: boolean };
 
-const ZERO_PROGRESS: BulkProgress = { done: 0, sent: 0, failed: 0, skippedNoEmail: 0, skippedRecent: 0, skippedCap: 0, capReached: false };
+const ZERO_PROGRESS: BulkProgress = { done: 0, sent: 0, failed: 0, skippedNoEmail: 0, skippedRecent: 0, skippedOptedOut: 0, skippedCap: 0, capReached: false };
 
 function BulkEmailModal({
   leadIds,
@@ -1941,12 +1941,13 @@ function BulkEmailModal({
         setStatus("error");
         return;
       }
-      const d = (await res.json()) as { sent: number; failed: number; skippedNoEmail: number; skippedRecent: number; skippedCap: number; capReached: boolean; rateLimited: boolean; remaining: number };
+      const d = (await res.json()) as { sent: number; failed: number; skippedNoEmail: number; skippedRecent: number; skippedOptedOut?: number; skippedCap: number; capReached: boolean; rateLimited: boolean; remaining: number };
       agg.done += chunk.length;
       agg.sent += d.sent;
       agg.failed += d.failed;
       agg.skippedNoEmail += d.skippedNoEmail;
       agg.skippedRecent += d.skippedRecent;
+      agg.skippedOptedOut += d.skippedOptedOut ?? 0;
       agg.skippedCap += d.skippedCap;
       agg.capReached = agg.capReached || d.capReached;
       setProgress({ ...agg });
@@ -2102,6 +2103,7 @@ function BulkEmailModal({
                   {progress.failed > 0 && `${progress.failed} failed · `}
                   {progress.skippedNoEmail > 0 && `${progress.skippedNoEmail} had no email · `}
                   {progress.skippedRecent > 0 && `${progress.skippedRecent} skipped (emailed in the last ${BULK_EMAIL_COOLDOWN_DAYS} days) · `}
+                  {progress.skippedOptedOut > 0 && `${progress.skippedOptedOut} skipped (asked not to be emailed) · `}
                   {progress.skippedCap > 0 && `${progress.skippedCap} skipped (daily limit) · `}
                   logged on each lead&apos;s timeline.
                 </p>

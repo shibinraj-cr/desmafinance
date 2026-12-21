@@ -7,6 +7,7 @@ import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { getCrmAccess } from "@/lib/crm-rbac";
 import { buildLeadMergeVars, emailKeyOf, fillTemplate, qualificationText } from "@/lib/crm";
 import { getEmailConfig, getDailyQuota, recentlyEmailedAddresses, sendEmail, smtpErrorInfo } from "@/lib/mailer";
+import { optedOutEmailKeys } from "@/lib/email-consent";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs"; // nodemailer (SMTP)
@@ -49,6 +50,8 @@ function mergeVars(lead: {
 // lead so the message shows on the lead's timeline; Gmail files a copy in the
 // sender mailbox's Sent folder. Honours a soft daily cap, and skips any address
 // emailed within BULK_EMAIL_COOLDOWN_DAYS, so re-running a selection is safe.
+// Never emails an address that asked not to be emailed (Lead.emailOptedOutAt on
+// any lead holding it — today a DESMA LEARN learner who did not tick email).
 export const POST = withApiHandler(async (req: Request) => {
   const { userId, perms } = await getCurrentUserAndPermissions();
   if (!userId || !perms) throw unauthorized();
@@ -71,6 +74,7 @@ export const POST = withApiHandler(async (req: Request) => {
       failed: 0,
       skippedNoEmail: 0,
       skippedRecent: 0,
+      skippedOptedOut: 0,
       skippedCap: leadIds.length,
       capReached: true,
       remaining: 0,
@@ -94,11 +98,13 @@ export const POST = withApiHandler(async (req: Request) => {
   const byId = new Map(leads.map((l) => [l.id, l]));
   // Grows as this batch sends, so two leads sharing an inbox get one email.
   const emailed = await recentlyEmailedAddresses(leads.map((l) => l.email));
+  const optedOut = await optedOutEmailKeys(leads.map((l) => l.email));
 
   let sent = 0;
   let failed = 0;
   let skippedNoEmail = 0;
   let skippedRecent = 0;
+  let skippedOptedOut = 0;
   let skippedCap = 0;
   let rateLimited = false;
   const failures: { leadId: string; error: string }[] = [];
@@ -112,8 +118,12 @@ export const POST = withApiHandler(async (req: Request) => {
       skippedNoEmail++;
       continue;
     }
-    // Before the cap check: a lead skipped here costs no quota, and must not be
-    // reported as one to "try later".
+    // Consent first, and before the cap check: a lead skipped here costs no
+    // quota, and must not be reported as one to "try later".
+    if (optedOut.has(emailKey)) {
+      skippedOptedOut++;
+      continue;
+    }
     if (emailed.has(emailKey)) {
       skippedRecent++;
       continue;
@@ -168,6 +178,7 @@ export const POST = withApiHandler(async (req: Request) => {
     failed,
     skippedNoEmail,
     skippedRecent,
+    skippedOptedOut,
     skippedCap,
     rateLimited,
     capReached: skippedCap > 0,

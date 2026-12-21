@@ -77,6 +77,9 @@ export const CONSULTANT_ROUTED_EVENTS: ReadonlySet<string> = new Set([LEAD_ASSIG
  */
 export const REMARKETING_TOUCH_EVENT = "remarketing_touch";
 
+/** The events whose delivery messages the candidate on WhatsApp: consent is re-checked before each send. */
+const CANDIDATE_WHATSAPP_EVENTS: ReadonlySet<string> = new Set([LEAD_ASSIGNED_EVENT, STUDY_ABROAD_EVENT, REMARKETING_TOUCH_EVENT]);
+
 /**
  * The Meta-approved template the lead-assignment intro sends once it's cut over
  * to the Cloud API. Language pinned to `en_US` — confirmed live (2026-08-17):
@@ -789,10 +792,11 @@ export async function attemptDelivery(deliveryId: string): Promise<boolean> {
   const row = await prisma.crmWebhookDelivery.findUnique({ where: { id: deliveryId } });
   if (!row) return false;
 
-  // Consent is re-checked at SEND time, not just when the intro was queued: a
-  // retry can fire minutes or hours later, and a candidate who replied STOP in
-  // between must not receive it.
-  if (row.event === LEAD_ASSIGNED_EVENT && row.leadId) {
+  // Consent is re-checked at SEND time, not just when the message was queued: a
+  // retry can fire minutes or hours later, and a candidate who replied STOP (or
+  // a DESMA LEARN learner who withdrew WhatsApp) in between must not receive it.
+  // Every event here that WhatsApps the candidate is covered.
+  if (CANDIDATE_WHATSAPP_EVENTS.has(row.event) && row.leadId) {
     if (await leadOptedOut(row.leadId)) {
       await prisma.crmWebhookDelivery.update({
         where: { id: row.id },
@@ -1171,7 +1175,7 @@ async function enqueueLeadAssignedCloudDelivery(
 /** Outcome of a study-abroad send, shaped for a direct user-facing message. */
 export type StudyAbroadSendResult = {
   ok: boolean;
-  state: "sent" | "queued" | "already_sent" | "no_endpoint" | "no_phone" | "disabled" | "error";
+  state: "sent" | "queued" | "already_sent" | "no_endpoint" | "no_phone" | "disabled" | "opted_out" | "error";
   message: string;
 };
 
@@ -1202,6 +1206,9 @@ export async function enqueueStudyAbroadWebhook(opts: {
     const cfg = await getWabisWebhookConfig();
     if (!cfg.enabled) {
       return { ok: false, state: "disabled", message: "The WhatsApp automation is switched off in CRM settings." };
+    }
+    if (await leadOptedOut(opts.leadId)) {
+      return { ok: false, state: "opted_out", message: "Not sent: this candidate opted out of WhatsApp messages (or did not agree to WhatsApp)." };
     }
 
     const dedupeKey = `${STUDY_ABROAD_EVENT}:${opts.leadId}:${opts.assigneeUserId}`;

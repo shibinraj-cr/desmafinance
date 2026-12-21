@@ -8,7 +8,8 @@ import { getCrmAccess, canEditLead } from "@/lib/crm-rbac";
 import { canViewConversation } from "@/lib/wa/access";
 import { leadOwnersForPhone } from "@/lib/wa/identity";
 import { findOrCreateConversationForLead } from "@/lib/wa/mirror";
-import { sendWaMessage, WA_MAX_TEXT_LENGTH } from "@/lib/wa/send";
+import { sendWaMessage, waSendFailureStatus, WA_MAX_TEXT_LENGTH } from "@/lib/wa/send";
+import { desmaLearnBlocks } from "@/lib/desma-learn/guards";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -50,6 +51,13 @@ export const POST = withApiHandler(async (req: Request, { params }: { params: { 
   }
 
   const data = StartSchema.parse(await req.json().catch(() => null));
+
+  // Before a thread is even made: a DESMA LEARN learner who did not agree to
+  // WhatsApp gets none (sendWaMessage checks again at the send itself).
+  const notConsented = await desmaLearnBlocks("whatsapp", { leadId: lead.id, phoneE164: lead.phoneE164 });
+  if (notConsented) {
+    return NextResponse.json({ error: "not_consented", message: notConsented }, { status: 403 });
+  }
 
   const conv = await findOrCreateConversationForLead({
     id: lead.id,
@@ -94,8 +102,7 @@ export const POST = withApiHandler(async (req: Request, { params }: { params: { 
   });
 
   if (!result.ok) {
-    const status =
-      result.reason === "session_closed" ? 409 : result.reason === "unsupported" ? 503 : result.reason === "no_conversation" ? 404 : 502;
+    const status = waSendFailureStatus(result.reason);
     return NextResponse.json({ error: result.reason, message: result.detail }, { status });
   }
 
