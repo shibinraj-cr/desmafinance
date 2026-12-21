@@ -120,7 +120,7 @@ function EntityCard({ code, data, done, ro }: { code: InvoiceEntityCode; data: I
         </Field>
         {india && (
           <>
-            <Field label="GSTIN" hint="Its first two digits set the home state (CGST + SGST there, IGST elsewhere)">
+            <Field label="GSTIN" hint="Printed under the address on every D/DIPL and E/DIPL invoice. Its first two digits set the home state (CGST + SGST there, IGST elsewhere)">
               <input className={inputCls} value={f.gstin} disabled={ro} onChange={set("gstin")} />
             </Field>
             <Field label="SAC code" hint="Printed in the HSN column">

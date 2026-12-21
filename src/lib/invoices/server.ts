@@ -52,6 +52,7 @@ import { buildCandidateInvoicePdf, stampWatermark, type InvoicePdfInput } from "
 import { lockLedgerRow } from "./ledger-lock";
 import { gstInAmount } from "@/lib/finance-gst";
 import { advisoryLock, lockInvoiceStem } from "./numbering";
+import { PAYMENT_TERM, pdfInputFromIssued, type InvoiceSnapshot } from "./rebuild";
 
 /**
  * Candidate invoices: who may do what, Invoice settings, issuing (number,
@@ -471,8 +472,6 @@ export type IssueInput = {
   expectedNumber?: string | null;
 };
 
-const PAYMENT_TERM = "Immediate";
-
 const AMOUNT_PROBLEM: Record<AmountsProblem, string> = {
   amount_not_positive: "The payment amount must be more than zero.",
   foreign_amount_required: "Enter the amount the candidate paid in that currency.",
@@ -621,6 +620,8 @@ async function prepare(db: Db, input: IssueInput, settings: InvoiceSettings): Pr
         signFor: entity.signFor,
         thanksLine: entity.thanksLine,
         signatoryName: entity.signatoryName,
+        // Domestic and export alike; the UAE company has no GSTIN.
+        gstin: entityCode === "DIPL" ? entity.gstin : null,
       },
       billTo: { name, lines: billToLines(billTo) },
       description,
@@ -708,7 +709,7 @@ export async function issueInvoice(a: InvoiceAccess, input: IssueInput): Promise
             bankLines: p.pdf.bankLines,
             lutLine: p.pdf.lutLine,
             words: p.pdf.words,
-          },
+          } satisfies InvoiceSnapshot,
           issuedById: a.userId,
         },
         select: { id: true, number: true },
@@ -799,19 +800,6 @@ export async function cancelInvoice(a: InvoiceAccess, id: string, reason: string
 
 // ── correcting a number ──────────────────────────────────────────────────────
 
-/** What issueInvoice froze in `Invoice.snapshot`. */
-type InvoiceSnapshot = {
-  layout: InvoicePdfInput["layout"];
-  title: string;
-  issuer: InvoicePdfInput["issuer"];
-  hsn: string | null;
-  intakeMonth: string | null;
-  note: string;
-  bankLines: string[];
-  lutLine: string | null;
-  words: string;
-};
-
 const CORRECTION_PROBLEM: Record<CorrectionProblem, (example: string) => string> = {
   format: (e) => `Type the number the way the series writes it, e.g. ${e}, or just the running number.`,
   year: (e) => `The number must be in the invoice's own financial year, e.g. ${e}.`,
@@ -878,33 +866,21 @@ export async function correctInvoiceNumber(
       if (pcTaken) throw conflict(`Partner Commissions already used ${pcTaken.number}.`, "number_taken");
 
       const snap = inv.snapshot as unknown as InvoiceSnapshot;
-      const entity = await tx.invoiceEntity.findUnique({ where: { code: inv.entityCode }, select: { signaturePng: true, signatureMime: true } });
-      const dom = snap.layout === "dipl-dom";
-      const pdf = await buildCandidateInvoicePdf({
-        layout: snap.layout,
-        title: snap.title,
-        number: c.number,
-        invoiceDate,
-        paymentTerm: PAYMENT_TERM,
-        currency: inv.currency,
-        issuer: snap.issuer,
-        billTo: { name: inv.billToName, lines: inv.billToAddress.split("\n").filter(Boolean) },
-        description: inv.description,
-        intakeMonth: snap.intakeMonth,
-        hsn: snap.hsn,
-        amount: dom ? Number(inv.taxableAmount) : Number(inv.totalAmount),
-        tax: dom ? { cgst: Number(inv.cgst), sgst: Number(inv.sgst), igst: Number(inv.igst), ratePct: GST_RATE_PCT } : null,
-        total: Number(inv.totalAmount),
-        receivedInr: Number(inv.receivedInr),
-        words: snap.words,
-        note: snap.note,
-        bankLines: snap.bankLines,
-        lutLine: snap.lutLine,
-        placeOfSupply: inv.placeOfSupply,
-        signature: entity?.signaturePng && entity.signatureMime ? { bytes: new Uint8Array(entity.signaturePng), mime: entity.signatureMime } : null,
-        logoPng: logo,
-        unicodeFont: font,
+      const entity = await tx.invoiceEntity.findUnique({
+        where: { code: inv.entityCode },
+        select: { signaturePng: true, signatureMime: true, gstin: true },
       });
+      const pdf = await buildCandidateInvoicePdf(
+        // Invoices issued before the GSTIN was printed froze an issuer without one: it comes from settings.
+        pdfInputFromIssued(inv, snap, {
+          number: c.number,
+          invoiceDate,
+          entityGstin: entity?.gstin,
+          signature: entity?.signaturePng && entity.signatureMime ? { bytes: new Uint8Array(entity.signaturePng), mime: entity.signatureMime } : null,
+          logoPng: logo,
+          unicodeFont: font,
+        }),
+      );
       const old = await tx.invoiceFile.findUnique({ where: { invoiceId_kind: { invoiceId: id, kind: "original" } }, select: { sha256: true } });
       await tx.invoice.update({ where: { id }, data: { number: c.number, seq: c.seq } });
       await tx.invoiceFile.upsert({
