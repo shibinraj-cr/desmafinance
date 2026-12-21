@@ -12,6 +12,13 @@
  * (outbox.ts). DESMA LEARN answers with its own `consent.withdrawn` (via
  * "crm"), which ingest.ts treats as the confirmation; the stop stays in force
  * until then, whatever older event might still arrive.
+ *
+ * On a lead the learner was matched to, a channel they never ticked in DESMA
+ * LEARN can still be in use under that lead's usual rules. A stop holds it back
+ * too: it goes on `deniedChannels` at once, as a withdrawal would, and stays
+ * there until the learner gives that channel in DESMA LEARN. DESMA LEARN has
+ * nothing to withdraw for it, so it is not told about that channel (a "stop
+ * all" is still sent as "all").
  */
 import { prisma } from "../prisma";
 import { logger } from "../logger";
@@ -22,7 +29,7 @@ import { attemptWithdrawal, enqueueWithdrawal, type WithdrawalReason } from "./o
 
 export type StopResult = {
   learnerId: string;
-  /** Channels this stop took away (empty: none of them was allowed). */
+  /** Channels this stop took away (empty: none of them could be used). */
   stopped: Channel[];
   /** What may still be used afterwards. */
   allowed: Channel[];
@@ -31,8 +38,8 @@ export type StopResult = {
 
 /**
  * Stop contact on a DESMA LEARN lead. Null when the lead has no DESMA LEARN
- * learner. Nothing is queued when none of the channels was allowed: there is
- * nothing for the app to withdraw.
+ * learner. Nothing is queued when none of the channels was one the learner
+ * agreed to in DESMA LEARN: there is nothing for the app to withdraw.
  */
 export async function stopDesmaLearnContact(input: {
   leadId: string;
@@ -61,14 +68,18 @@ export async function stopDesmaLearnContact(input: {
         },
       });
       const own = !learner.lead || learner.lead.externalKey === leadExternalKey(learner.id);
-      // Only what the learner agreed to in DESMA LEARN is theirs to withdraw there.
-      const before = allowedChannels(learner);
       const asked = input.channels === "all" ? [...CHANNELS] : CHANNELS.filter((c) => input.channels.includes(c));
-      const stopped = before.filter((c) => asked.includes(c));
-      if (stopped.length === 0) return { learnerId: learner.id, stopped, allowed: usableChannels(learner, own), withdrawalId: null };
+      // Only what the learner agreed to in DESMA LEARN is theirs to withdraw there…
+      const told = allowedChannels(learner).filter((c) => asked.includes(c));
+      // …and on a matched lead, a channel still in use under its usual rules is held back here.
+      const usableBefore = usableChannels(learner, own);
+      const heldHere = own ? [] : usableBefore.filter((c) => asked.includes(c) && !told.includes(c));
+      const stopped = CHANNELS.filter((c) => told.includes(c) || heldHere.includes(c));
+      if (stopped.length === 0) return { learnerId: learner.id, stopped, allowed: usableBefore, withdrawalId: null };
 
-      const stoppedChannels = CHANNELS.filter((c) => learner.stoppedChannels.includes(c) || stopped.includes(c));
-      const allowed = usableChannels({ channels: learner.channels, stoppedChannels, deniedChannels: learner.deniedChannels }, own);
+      const stoppedChannels = CHANNELS.filter((c) => learner.stoppedChannels.includes(c) || told.includes(c));
+      const deniedChannels = CHANNELS.filter((c) => learner.deniedChannels.includes(c) || heldHere.includes(c));
+      const allowed = usableChannels({ channels: learner.channels, stoppedChannels, deniedChannels }, own);
       let held = CHANNELS.filter((c) => learner.heldChannels.includes(c));
       if (learner.lead) {
         const plan = planStamps({ usable: allowed, held, lead: learner.lead, now });
@@ -79,30 +90,40 @@ export async function stopDesmaLearnContact(input: {
         // consent that may lift it, so the hand-off takes that stamp over.
         if (input.reason === "whatsapp-stop" && !held.includes("whatsapp")) held = CHANNELS.filter((c) => held.includes(c) || c === "whatsapp");
       }
-      await tx.desmaLearnLearner.update({ where: { id: learner.id }, data: { stoppedChannels, heldChannels: held } });
+      await tx.desmaLearnLearner.update({ where: { id: learner.id }, data: { stoppedChannels, deniedChannels, heldChannels: held } });
 
       // Every channel at once is sent as "all", as the app's contract allows.
-      const sendChannels = input.channels === "all" ? "all" : stopped;
-      const withdrawal = await enqueueWithdrawal(tx, {
-        learnerId: learner.id,
-        leadId: learner.leadId,
-        channels: sendChannels,
-        reason: input.reason,
-        requestedById: input.actorId,
-        now,
-      });
+      const withdrawal =
+        told.length > 0
+          ? await enqueueWithdrawal(tx, {
+              learnerId: learner.id,
+              leadId: learner.leadId,
+              channels: input.channels === "all" ? "all" : told,
+              reason: input.reason,
+              requestedById: input.actorId,
+              now,
+            })
+          : null;
       if (learner.leadId) {
         await tx.leadActivity.create({
           data: {
             leadId: learner.leadId,
             actorId: input.actorId,
             type: "CONSENT_CHANGED",
-            summary: stoppedSummary(stopped, input.reason, allowed),
-            metadata: { source: "desma_learn", event: "desgro.stop", reason: input.reason, stopped, allowed, withdrawalId: withdrawal.id },
+            summary: stoppedSummary(stopped, input.reason, allowed, told),
+            metadata: {
+              source: "desma_learn",
+              event: "desgro.stop",
+              reason: input.reason,
+              stopped,
+              told,
+              allowed,
+              withdrawalId: withdrawal?.id ?? null,
+            },
           },
         });
       }
-      return { learnerId: learner.id, stopped, allowed, withdrawalId: withdrawal.id };
+      return { learnerId: learner.id, stopped, allowed, withdrawalId: withdrawal?.id ?? null };
     },
     { maxWait: 10_000, timeout: 20_000 },
   );
@@ -125,8 +146,9 @@ export async function counsellorStop(input: { leadId: string; channels: readonly
 /**
  * A STOP on WhatsApp from this number: withdraw WhatsApp for every DESMA LEARN
  * learner whose lead holds it (as either number, or as the learner's own) and
- * still allows it. Sent to DESMA LEARN by the cron, not here: this runs inside
- * the WhatsApp webhook.
+ * still allows it — as ticked in DESMA LEARN, or, on a matched lead, under that
+ * lead's usual rules (held back here only; see the top of this file). Sent to
+ * DESMA LEARN by the cron, not here: this runs inside the WhatsApp webhook.
  *
  * Throws when the stop cannot be recorded: the mirror then answers the webhook
  * with an error, so Meta redelivers the STOP and the stop is tried again (it
@@ -141,11 +163,13 @@ export async function recordWhatsAppStop(phoneE164: string, occurredAt: Date): P
   try {
     const learners = await prisma.desmaLearnLearner.findMany({
       where: { OR: [{ phoneE164 }, { lead: { is: { OR: [{ phoneE164 }, { altPhoneE164: phoneE164 }] } } }] },
-      select: { leadId: true, channels: true, stoppedChannels: true, consent: true },
+      select: { id: true, leadId: true, channels: true, stoppedChannels: true, deniedChannels: true, consent: true, lead: { select: { externalKey: true } } },
     });
     let stopped = 0;
     for (const l of learners) {
-      if (!l.leadId || !allowedChannels(l).includes("whatsapp")) continue;
+      if (!l.leadId) continue;
+      const own = !l.lead || l.lead.externalKey === leadExternalKey(l.id);
+      if (!usableChannels(l, own).includes("whatsapp")) continue;
       const grantedAt = channelGrantedAt(readConsent(l.consent), "whatsapp");
       if (grantedAt && grantedAt.getTime() > occurredAt.getTime()) continue;
       const r = await stopDesmaLearnContact({ leadId: l.leadId, channels: ["whatsapp"], reason: "whatsapp-stop", actorId: null, now: occurredAt });

@@ -7,9 +7,12 @@
  * events are applied one at a time and in order:
  *
  *   1. A key already stored is a repeat: answered, never applied again.
- *   2. An event older than one already applied for this learner (or than any
- *      withdrawal already received) is stale: stored and ignored (a late
- *      retry, or a dead-lettered event re-sent with --retry-dead).
+ *   2. An event older than one already applied for this learner (or, for a
+ *      change, than any withdrawal already received) is stale: stored and
+ *      ignored (a late retry, or a dead-lettered event re-sent with
+ *      --retry-dead). A lead older than a withdrawal that could not be applied
+ *      (it came first) is applied without the channels that withdrawal took
+ *      away, or is stale when none is left.
  *   3. Otherwise it is applied, the lead's opt-out stamps are brought into line
  *      with what may be used (consent.ts, usableChannels), the timeline says
  *      what changed, and the event is stored with what was done.
@@ -41,6 +44,7 @@ import {
   withdrawnSummary,
 } from "./consent";
 import {
+  CHANNELS,
   LEAD_SOURCE_CODE,
   LEAD_SOURCE_LABEL,
   ageRule,
@@ -149,30 +153,35 @@ export async function ingestDesmaLearnEvent(
       if (seen) return { duplicate: true, outcome: seen.outcome as IngestOutcome, leadId: null, createdLead: false, after: null };
 
       const learner = await tx.desmaLearnLearner.findUnique({ where: { id: envelope.learnerId }, select: LEARNER_SELECT });
+      const isLead = event.data.type === "lead.requested";
       // A later event already stored for this learner makes this one stale
-      // when that later one was applied (or refused as under 18), or when it is
-      // a withdrawal, whatever became of it. The last rule holds even with no
-      // lead yet: a withdrawal that arrived first is never undone by its older
-      // lead arriving late, whose consent.channels may still list the
-      // withdrawn channel. A later change that could not be applied (it came
-      // before the learner's lead, which was dead-lettered and re-sent with
-      // --retry-dead) does not make the lead stale: a change only adds a
-      // channel or changes a detail, so applying the older lead never allows
-      // more contact than the learner agreed to ("ignore it if a later one was
-      // applied", CRM-HANDOFF.md).
+      // when that later one was applied (or refused as under 18) — "ignore it
+      // if a later one was applied", CRM-HANDOFF.md — and makes a change stale
+      // when it is a withdrawal, whatever became of it.
+      //
+      // A lead is not made stale by a later event that could not be applied
+      // (it came before the lead, which DESMA LEARN dead-lettered and re-sent
+      // with --retry-dead). A later change only adds a channel or changes a
+      // detail, so applying the older lead never allows more contact than the
+      // learner agreed to. A later withdrawal is honoured instead: the lead is
+      // applied without the channels it took away (heldBack), which stay
+      // withdrawn, or is stale when it leaves none. So the withdrawal is never
+      // undone, and the learner's request for a call on what is left is not
+      // lost.
       const newer = await tx.desmaLearnEvent.findFirst({
         where: {
           learnerId: envelope.learnerId,
           sequence: { gte: envelope.sequence },
-          OR: [{ outcome: { in: BINDING_OUTCOMES } }, { type: "consent.withdrawn" }],
+          OR: [{ outcome: { in: BINDING_OUTCOMES } }, ...(isLead ? [] : [{ type: "consent.withdrawn" }])],
         },
         select: { sequence: true },
       });
+      const heldBack = isLead && !newer ? await withdrawalsAfter(tx, envelope) : null;
       const stale = !!newer || (!!learner && envelope.sequence <= learner.lastSequence);
 
       const applied: Applied = stale
         ? { outcome: "stale", leadId: learner?.leadId ?? null, createdLead: false, after: null }
-        : await apply(tx, event, learner, masters, now);
+        : await apply(tx, event, learner, masters, now, heldBack);
 
       await tx.desmaLearnEvent.create({
         data: {
@@ -183,6 +192,7 @@ export async function ingestDesmaLearnEvent(
           sequence: envelope.sequence,
           occurredAt: envelope.occurredAt,
           outcome: applied.outcome,
+          reportedChannels: reportedOf(event),
         },
       });
       return { duplicate: false, ...applied };
@@ -209,9 +219,10 @@ async function apply(
   learner: LearnerRow | null,
   masters: LeadMasters | null,
   now: Date,
+  heldBack: HeldBack | null,
 ): Promise<Applied> {
   const { envelope, data } = event;
-  if (data.type === "lead.requested") return applyLeadRequested(tx, envelope, data, learner, masters!, now);
+  if (data.type === "lead.requested") return applyLeadRequested(tx, envelope, data, learner, masters!, now, heldBack);
 
   // A change or a withdrawal for a learner we hold nothing for: taken, and
   // nothing applied (its lead may have been dead-lettered, or cancelled by the
@@ -234,7 +245,7 @@ async function apply(
       : inChannelOrder(learner.deniedChannels);
     const usable = usableChannels({ channels: reported, stoppedChannels: stopped, deniedChannels: denied }, own);
     const held = await syncStamps(tx, learner.lead, usable, learner.heldChannels, now);
-    if (learner.lead && data.consent) await applyContact(tx, learner.lead, data.contact, own, { previousPhone: learner.phoneE164 });
+    if (learner.lead && own && data.consent) await applyContact(tx, learner.lead, data.contact);
     await tx.desmaLearnLearner.update({
       where: { id: learner.id },
       data: {
@@ -321,22 +332,32 @@ async function applyLeadRequested(
   learner: LearnerRow | null,
   masters: LeadMasters,
   now: Date,
+  heldBack: HeldBack | null,
 ): Promise<Applied> {
   if (ageRule(data.consent) === "refused") return refuse(tx, envelope, learner, now);
 
-  const phone = data.contact.whatsapp ?? data.contact.call ?? null;
-  const email = data.contact.email ?? null;
-  const reported = data.channels;
+  // A withdrawal that came first (see ingestDesmaLearnEvent): only what it left
+  // may be used, and what it took away is withdrawn, as if it had been applied.
+  const reported = heldBack ? data.channels.filter((c) => heldBack.remaining.includes(c)) : data.channels;
+  if (heldBack && reported.length === 0) {
+    logger.info("desma_learn_lead_withdrawn_first", { eventId: envelope.id, sequence: envelope.sequence });
+    return { outcome: "stale", leadId: learner?.leadId ?? null, createdLead: false, after: null };
+  }
+  const withdrawnFirst = heldBack ? inChannelOrder(data.consent.channels).filter((c) => !heldBack.remaining.includes(c)) : [];
+  const contact = heldBack ? pickContact(data.contact, reported) : data.contact;
+  const phone = contact.whatsapp ?? contact.call ?? null;
+  const email = contact.email ?? null;
   const stopped = stopsStillPending(learner?.stoppedChannels ?? [], reported);
-  const denied = nextDenied({ denied: learner?.deniedChannels ?? [], previous: learner?.channels ?? [], reported });
+  const denied = nextDenied({ denied: learner?.deniedChannels ?? [], previous: learner?.channels ?? [], reported, withdrawn: withdrawnFirst });
   const learnerData = {
     lastSequence: envelope.sequence,
     channels: reported,
     stoppedChannels: stopped,
     deniedChannels: denied,
     ...(data.name ? { name: data.name } : {}),
-    ...contactFields(data.contact),
+    ...contactFields(contact),
     ...consentFields(data.consent, envelope.occurredAt),
+    ...(heldBack ? { withdrawnAt: heldBack.at } : {}),
     coverage: data.coverage ? (data.coverage as unknown as Prisma.InputJsonValue) : undefined,
     track: data.track,
     destination: data.destination,
@@ -346,17 +367,18 @@ async function applyLeadRequested(
   };
   // A later change reached DesGro first and could not be applied (its learner
   // was not known yet): say so, since the details here are the request's.
+  // A later change that could not be applied (a later withdrawal is held back above).
   const overtaken = await tx.desmaLearnEvent.findFirst({
-    where: { learnerId: envelope.learnerId, sequence: { gt: envelope.sequence }, outcome: "unknown_learner" },
+    where: { learnerId: envelope.learnerId, sequence: { gt: envelope.sequence }, outcome: "unknown_learner", type: { not: "consent.withdrawn" } },
     select: { sequence: true },
   });
-  const note = overtaken ? ` ${OVERTAKEN_NOTE}` : "";
+  const note = (withdrawnFirst.length ? ` ${withdrawnFirstNote(withdrawnFirst)}` : "") + (overtaken ? ` ${OVERTAKEN_NOTE}` : "");
 
   // 1. A learner we already have a lead for (they said yes, withdrew, and said
   //    yes again): that lead is updated, never a second one made.
   if (learner?.lead) {
     const own = isOwnLead(learner);
-    await applyContact(tx, learner.lead, data.contact, own, { name: data.name, previousPhone: learner.phoneE164 });
+    if (own) await applyContact(tx, learner.lead, contact, { name: data.name });
     const fresh = await tx.lead.findUniqueOrThrow({ where: { id: learner.lead.id }, select: LEAD_SELECT });
     const usable = usableChannels({ channels: reported, stoppedChannels: stopped, deniedChannels: denied }, own);
     const held = await syncStamps(tx, fresh, usable, learner.heldChannels, now);
@@ -369,8 +391,12 @@ async function applyLeadRequested(
   //    or the same address): the normal dedupe — the learner is linked to the
   //    oldest such lead, which keeps its source, and it is a re-inquiry. A lead
   //    already linked to another learner is skipped (two learners, one phone).
-  //    The person's existing relationship stands: only what the learner
-  //    withdraws later is held back on it (consent.ts, usableChannels).
+  //    The person's existing relationship stands on the details it already
+  //    holds: only what the learner withdraws later is held back on them
+  //    (consent.ts, usableChannels). The learner's DESMA LEARN details are
+  //    never copied onto it: kept with the learner, they may be used only for
+  //    the channels the learner ticked (consent.ts, usableAt), unless they
+  //    were on the lead already.
   const emailKey = emailKeyOf(email);
   const identity: Prisma.LeadWhereInput[] = [];
   if (phone) identity.push({ phoneE164: phone }, { altPhoneE164: phone });
@@ -385,9 +411,13 @@ async function applyLeadRequested(
 
   let lead: LinkedLead;
   let createdLead = false;
+  let shared: { sharedPhoneE164: string | null; sharedEmailKey: string | null } = { sharedPhoneE164: null, sharedEmailKey: null };
   if (existing) {
-    await applyContact(tx, existing, data.contact, false, { previousPhone: learner?.phoneE164 ?? null });
-    lead = await tx.lead.findUniqueOrThrow({ where: { id: existing.id }, select: LEAD_SELECT });
+    lead = existing;
+    shared = {
+      sharedPhoneE164: phone && (existing.phoneE164 === phone || existing.altPhoneE164 === phone) ? phone : null,
+      sharedEmailKey: emailKey && emailKeyOf(existing.email) === emailKey ? emailKey : null,
+    };
   } else {
     // 3. A new lead, born unassigned: a Marketing Admin assigns it as any other.
     lead = await tx.lead.create({
@@ -420,9 +450,9 @@ async function applyLeadRequested(
   const usable = usableChannels({ channels: reported, stoppedChannels: stopped, deniedChannels: denied }, createdLead);
   const held = await syncStamps(tx, lead, usable, learner?.heldChannels ?? [], now);
   if (learner) {
-    await tx.desmaLearnLearner.update({ where: { id: learner.id }, data: { ...learnerData, leadId: lead.id, heldChannels: held } });
+    await tx.desmaLearnLearner.update({ where: { id: learner.id }, data: { ...learnerData, ...shared, leadId: lead.id, heldChannels: held } });
   } else {
-    await tx.desmaLearnLearner.create({ data: { id: envelope.learnerId, ...learnerData, leadId: lead.id, heldChannels: held } });
+    await tx.desmaLearnLearner.create({ data: { id: envelope.learnerId, ...learnerData, ...shared, leadId: lead.id, heldChannels: held } });
   }
   const matched = createdLead ? "" : ` ${MATCHED_NOTE}`;
   await timeline(tx, lead.id, grantedSummary(usable, learnerData.noticeVersion) + matched + note, grantMeta(envelope, data, usable));
@@ -441,7 +471,37 @@ async function applyLeadRequested(
 const OVERTAKEN_NOTE =
   "A later change from DESMA LEARN reached DesGro before this request and could not be applied, so the details here are the request's; the learner's next change brings them up to date.";
 const MATCHED_NOTE =
-  "Linked to this existing lead (same number or email): channels the learner did not tick in DESMA LEARN keep this lead's usual rules; any they withdraw are stopped here.";
+  "Linked to this existing lead (same number or email): on this lead's own details, channels the learner did not tick in DESMA LEARN keep the usual rules; any they withdraw are stopped here. Their DESMA LEARN details are on the DESMA LEARN card, not copied onto the lead, and may be used only for the channels they ticked.";
+
+function withdrawnFirstNote(channels: readonly Channel[]): string {
+  return `A withdrawal of ${channelList(channels)} reached DesGro before this request, so ${channels.length > 1 ? "they stay" : "it stays"} withdrawn.`;
+}
+
+/** The newer withdrawals of a lead's learner that could not be applied, taken together: what they still allow, and when the last was made. */
+type HeldBack = { remaining: Channel[]; at: Date };
+
+async function withdrawalsAfter(tx: Prisma.TransactionClient, envelope: DesmaLearnEvent["envelope"]): Promise<HeldBack | null> {
+  const rows = await tx.desmaLearnEvent.findMany({
+    where: { learnerId: envelope.learnerId, sequence: { gt: envelope.sequence }, type: "consent.withdrawn" },
+    select: { reportedChannels: true, occurredAt: true },
+  });
+  if (rows.length === 0) return null;
+  return {
+    remaining: CHANNELS.filter((c) => rows.every((r) => r.reportedChannels.includes(c))),
+    at: new Date(Math.max(...rows.map((r) => r.occurredAt.getTime()))),
+  };
+}
+
+/** What the event says the learner agrees to afterwards, as stored with it. */
+function reportedOf(event: DesmaLearnEvent): Channel[] {
+  const { data } = event;
+  if (data.type === "consent.withdrawn") return data.readAsAll ? [] : data.remainingChannels;
+  return data.channels;
+}
+
+function pickContact(contact: Contact, channels: readonly Channel[]): Contact {
+  return Object.fromEntries(CHANNELS.filter((c) => channels.includes(c) && contact[c]).map((c) => [c, contact[c]])) as Contact;
+}
 
 /** The lead DESMA LEARN made for this learner (or none at all), rather than an existing lead it was matched to. */
 function isOwnLead(learner: Pick<LearnerRow, "id" | "lead">): boolean {
@@ -455,9 +515,10 @@ function nextChannels(learner: Pick<LearnerRow, "stoppedChannels">, reported: re
 }
 
 /** The learner's own contact details, as last sent (a missing one keeps the last known). */
-function contactFields(contact: Contact): { phoneE164?: string; email?: string } {
+function contactFields(contact: Contact): { phoneE164?: string; email?: string; emailKey?: string } {
   const phone = contact.whatsapp ?? contact.call;
-  return { ...(phone ? { phoneE164: phone } : {}), ...(contact.email ? { email: contact.email } : {}) };
+  const emailKey = emailKeyOf(contact.email);
+  return { ...(phone ? { phoneE164: phone } : {}), ...(contact.email && emailKey ? { email: contact.email, emailKey } : {}) };
 }
 
 function consentFields(consent: ConsentRecord, fallbackAt: Date) {
@@ -492,35 +553,24 @@ async function syncStamps(
 }
 
 /**
- * Put the learner's contact details on the lead. On the lead this hand-off made
- * they replace what was there (DESMA LEARN is the only source of them); on a
- * lead the learner was matched to they fill a blank, or replace the second
- * number when it holds the learner's previous DESMA LEARN number, so nothing a
- * consultant typed is overwritten. The learner's current details are always on
- * the DESMA LEARN card as well.
+ * Put the learner's contact details on the lead DESMA LEARN made for them: they
+ * replace what was there (DESMA LEARN is the only source of them). Never on a
+ * lead the learner was matched to: there they are kept with the learner (the
+ * DESMA LEARN card), so a detail given for some channels only is never taken
+ * for part of that lead's usual rules.
  */
 async function applyContact(
   tx: Prisma.TransactionClient,
   lead: LinkedLead,
   contact: Contact,
-  own: boolean,
-  opts: { name?: string | null; previousPhone?: string | null } = {},
+  opts: { name?: string | null } = {},
 ): Promise<void> {
   const phone = contact.whatsapp ?? contact.call ?? null;
   const email = contact.email ?? null;
   const data: Prisma.LeadUpdateInput = {};
-  if (own) {
-    if (phone && phone !== lead.phoneE164) Object.assign(data, { phone, phoneE164: phone });
-    if (email && emailKeyOf(email) !== emailKeyOf(lead.email)) Object.assign(data, { email, emailKey: emailKeyOf(email) });
-    if (opts.name && opts.name !== lead.candidateName) data.candidateName = opts.name;
-  } else {
-    if (phone && !lead.phoneE164) Object.assign(data, { phone, phoneE164: phone });
-    else if (phone && phone !== lead.phoneE164 && phone !== lead.altPhoneE164) {
-      const altIsTheirs = !lead.altPhoneE164 || (!!opts.previousPhone && lead.altPhoneE164 === opts.previousPhone);
-      if (altIsTheirs) Object.assign(data, { altPhone: phone, altPhoneE164: phone });
-    }
-    if (email && !lead.email) Object.assign(data, { email, emailKey: emailKeyOf(email) });
-  }
+  if (phone && phone !== lead.phoneE164) Object.assign(data, { phone, phoneE164: phone });
+  if (email && emailKeyOf(email) !== emailKeyOf(lead.email)) Object.assign(data, { email, emailKey: emailKeyOf(email) });
+  if (opts.name && opts.name !== lead.candidateName) data.candidateName = opts.name;
   if (Object.keys(data).length === 0) return;
   const nextEmail = "email" in data ? (data.email as string) : lead.email;
   const nextPhone = "phoneE164" in data ? (data.phoneE164 as string) : lead.phoneE164;

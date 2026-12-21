@@ -51,7 +51,9 @@ function mergeVars(lead: {
 // sender mailbox's Sent folder. Honours a soft daily cap, and skips any address
 // emailed within BULK_EMAIL_COOLDOWN_DAYS, so re-running a selection is safe.
 // Never emails an address that may not be emailed (Lead.emailOptedOutAt on any
-// lead holding it — today only a DESMA LEARN learner without email consent).
+// lead holding it — today only a DESMA LEARN learner without email consent),
+// and, being a mass send, never a DESMA LEARN learner whose consent does not
+// name marketing (src/lib/email-consent.ts).
 export const POST = withApiHandler(async (req: Request) => {
   const { userId, perms } = await getCurrentUserAndPermissions();
   if (!userId || !perms) throw unauthorized();
@@ -98,7 +100,7 @@ export const POST = withApiHandler(async (req: Request) => {
   const byId = new Map(leads.map((l) => [l.id, l]));
   // Grows as this batch sends, so two leads sharing an inbox get one email.
   const emailed = await recentlyEmailedAddresses(leads.map((l) => l.email));
-  const optedOut = await optedOutEmailKeys(leads.map((l) => l.email));
+  const optedOut = await optedOutEmailKeys(leads.map((l) => l.email), "marketing");
 
   let sent = 0;
   let failed = 0;

@@ -23,6 +23,9 @@ CREATE TABLE "DesmaLearnLearner" (
     "name" TEXT,
     "phoneE164" TEXT,
     "email" TEXT,
+    "emailKey" TEXT,
+    "sharedPhoneE164" TEXT,
+    "sharedEmailKey" TEXT,
     "purposes" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "ageBasis" TEXT,
     "parentVerifier" TEXT,
@@ -53,6 +56,7 @@ CREATE TABLE "DesmaLearnEvent" (
     "sequence" INTEGER NOT NULL,
     "occurredAt" TIMESTAMP(3) NOT NULL,
     "outcome" TEXT NOT NULL,
+    "reportedChannels" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "receivedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "DesmaLearnEvent_pkey" PRIMARY KEY ("idempotencyKey")
@@ -87,6 +91,9 @@ CREATE UNIQUE INDEX "DesmaLearnLearner_leadId_key" ON "DesmaLearnLearner"("leadI
 
 -- CreateIndex
 CREATE INDEX "DesmaLearnLearner_phoneE164_idx" ON "DesmaLearnLearner"("phoneE164");
+
+-- CreateIndex
+CREATE INDEX "DesmaLearnLearner_emailKey_idx" ON "DesmaLearnLearner"("emailKey");
 
 -- CreateIndex
 CREATE INDEX "DesmaLearnEvent_learnerId_sequence_idx" ON "DesmaLearnEvent"("learnerId", "sequence");

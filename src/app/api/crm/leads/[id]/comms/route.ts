@@ -59,7 +59,7 @@ export const POST = withApiHandler(async (req: Request, { params }: { params: { 
 
   // A DESMA LEARN learner is contacted only by the channels they ticked — by a
   // consultant as much as by an automation (src/lib/desma-learn/guards.ts).
-  const desmaLearn = await desmaLearnRule({ leadId: lead.id, phoneE164: lead.phoneE164 });
+  const desmaLearn = await desmaLearnRule({ leadId: lead.id, phoneE164: lead.phoneE164, email: lead.email });
 
   if (data.channel === "email") {
     if (!lead.email) throw badRequest("Lead has no email address", "no_email");

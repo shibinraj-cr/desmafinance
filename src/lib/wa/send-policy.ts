@@ -27,6 +27,7 @@
 import { prisma } from "../prisma";
 import { logger } from "../logger";
 import { MARKETING_PURPOSE } from "../desma-learn/events";
+import { desmaLearnBlocks } from "../desma-learn/guards";
 
 export type SendPurpose = "marketing" | "service";
 export type SendSource = "broadcast" | "drip" | "reminder" | "intro" | "checkin";
@@ -118,12 +119,18 @@ export function contactLimitNotBefore(recentMarketingSends: Date[], now: Date): 
 
 // ── Database ────────────────────────────────────────────────────────────────
 
-/** Has anyone on this number asked us to stop? Matches both phone fields of every lead. */
+/**
+ * Has anyone on this number asked us to stop? Matches both phone fields of
+ * every lead. Also true when a DESMA LEARN learner on this number has not
+ * agreed to WhatsApp on it (desma-learn/guards.ts): a number they gave only for
+ * calls carries no stamp when it reaches a lead by hand, but it is still theirs.
+ */
 export async function isPhoneOptedOut(phoneE164: string): Promise<boolean> {
   const n = await prisma.lead.count({
     where: { OR: [{ phoneE164 }, { altPhoneE164: phoneE164 }], whatsappOptedOutAt: { not: null } },
   });
-  return n > 0;
+  if (n > 0) return true;
+  return (await desmaLearnBlocks("whatsapp", { phoneE164 })) !== null;
 }
 
 /**

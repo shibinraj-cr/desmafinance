@@ -25,6 +25,7 @@ import {
 } from "@/lib/crm-leads";
 import { recordReInquiry, resolveReInquiryContext, notifySupervisorOfReInquiries } from "@/lib/crm-reinquiry";
 import { desmaLearnRules } from "@/lib/desma-learn/guards";
+import { forMobileApp, isMobileAppRequest } from "@/lib/desma-learn/mobile";
 import { recordAssignmentChange } from "@/lib/crm-contact-data";
 import { findOpenHandoversFor, linkHandovers, resolveHandoverSourceId } from "@/lib/crm-handover-data";
 import { validateReferrer } from "@/lib/crm-referral-reward";
@@ -58,8 +59,13 @@ export const GET = withApiHandler(async (req: Request) => {
   ]);
 
   // `desmaLearn`: lead id → the only channels that may be used, for the DESMA
-  // LEARN learners on this page (src/lib/desma-learn/guards.ts).
-  return NextResponse.json({ leads: rows.map(serializeLead), total, page, pageSize, desmaLearn: await desmaLearnRules(rows) });
+  // LEARN learners on this page (src/lib/desma-learn/guards.ts). DesGro Mobile
+  // does not honour it yet, so it gets their leads without the contact
+  // details it would misuse (src/lib/desma-learn/mobile.ts).
+  const desmaLearn = await desmaLearnRules(rows);
+  const mobile = isMobileAppRequest(req);
+  const leads = rows.map((r) => (mobile ? forMobileApp(serializeLead(r), desmaLearn[r.id]) : serializeLead(r)));
+  return NextResponse.json({ leads, total, page, pageSize, desmaLearn });
 });
 
 // ── POST /api/crm/leads — create one lead ───────────────────────────────────

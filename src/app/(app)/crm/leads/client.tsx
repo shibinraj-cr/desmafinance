@@ -2124,7 +2124,7 @@ function BulkEmailModal({
                   {progress.failed > 0 && `${progress.failed} failed · `}
                   {progress.skippedNoEmail > 0 && `${progress.skippedNoEmail} had no email · `}
                   {progress.skippedRecent > 0 && `${progress.skippedRecent} skipped (emailed in the last ${BULK_EMAIL_COOLDOWN_DAYS} days) · `}
-                  {progress.skippedOptedOut > 0 && `${progress.skippedOptedOut} skipped (no email consent in DESMA LEARN) · `}
+                  {progress.skippedOptedOut > 0 && `${progress.skippedOptedOut} skipped (DESMA LEARN: no consent to email, or to marketing) · `}
                   {progress.skippedCap > 0 && `${progress.skippedCap} skipped (daily limit) · `}
                   logged on each lead&apos;s timeline.
                 </p>

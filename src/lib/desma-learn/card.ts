@@ -5,8 +5,9 @@
  * or a prediction, CRM-HANDOFF.md).
  */
 import { prisma } from "../prisma";
-import { allowedChannels, usableChannels } from "./consent";
+import { allowedChannels } from "./consent";
 import { CHANNELS, leadExternalKey, readConsent, type Channel, type ReadinessCoverage } from "./events";
+import type { DesmaLearnRule } from "./guards";
 
 export type DesmaLearnCardDTO = {
   /** What the learner agreed to, as DESMA LEARN last said. */
@@ -14,9 +15,10 @@ export type DesmaLearnCardDTO = {
   /** What the learner agrees to now (consented, less anything stopped here). */
   allowed: Channel[];
   /**
-   * What DesGro may use on this lead now. The same as `allowed` on the lead
-   * DESMA LEARN made; on a lead the learner was matched to, everything but
-   * what they withdrew or DesGro stopped (consent.ts, usableChannels).
+   * What DesGro may use on this lead's number and address now (guards.ts, the
+   * same rule every sender checks). The same as `allowed` on the lead DESMA
+   * LEARN made; on a lead the learner was matched to, everything but what they
+   * withdrew or DesGro stopped (consent.ts, usableAt).
    */
   usable: Channel[];
   /** The learner was linked to a lead that was already in the CRM. */
@@ -25,8 +27,16 @@ export type DesmaLearnCardDTO = {
   learnerName: string | null;
   learnerPhone: string | null;
   learnerEmail: string | null;
+  /**
+   * A matched lead, and the learner's DESMA LEARN number or address was not
+   * already on it when it was matched: that detail is kept here (never copied
+   * onto the lead) and may be used only for the channels marked Agreed.
+   */
+  tickedOnlyDetails: boolean;
   /** Stopped in DesGro, waiting for DESMA LEARN to confirm. */
   stopped: Channel[];
+  /** Never agreed to in DESMA LEARN, and stopped on this (matched) lead in DesGro. */
+  stoppedHere: Channel[];
   /** Agreed to at some point and since withdrawn. */
   withdrawn: Channel[];
   purposes: string[];
@@ -61,7 +71,12 @@ function readCoverage(v: unknown): ReadinessCoverage | null {
   };
 }
 
-export async function loadDesmaLearnCard(leadId: string): Promise<DesmaLearnCardDTO | null> {
+/**
+ * The card for this lead, or null when no DESMA LEARN learner is linked to it.
+ * `rule` is the lead's own (guards.ts desmaLearnRule, for its id, number and
+ * address), so the card says what every sender will do.
+ */
+export async function loadDesmaLearnCard(leadId: string, rule: DesmaLearnRule): Promise<DesmaLearnCardDTO | null> {
   const learner = await prisma.desmaLearnLearner.findUnique({
     where: { leadId },
     select: {
@@ -72,6 +87,9 @@ export async function loadDesmaLearnCard(leadId: string): Promise<DesmaLearnCard
       name: true,
       phoneE164: true,
       email: true,
+      emailKey: true,
+      sharedPhoneE164: true,
+      sharedEmailKey: true,
       lead: { select: { externalKey: true } },
       purposes: true,
       ageBasis: true,
@@ -100,16 +118,21 @@ export async function loadDesmaLearnCard(leadId: string): Promise<DesmaLearnCard
   const ever = new Set<string>(consented);
   for (const row of record?.log ?? []) if (row.action !== "withdrawn") row.channels.forEach((c) => ever.add(c));
   const matched = !!learner.lead && learner.lead.externalKey !== leadExternalKey(learner.id);
+  const newPhone = !!learner.phoneE164 && learner.phoneE164 !== learner.sharedPhoneE164;
+  const newEmail = !!learner.emailKey && learner.emailKey !== learner.sharedEmailKey;
+  const denied = CHANNELS.filter((c) => learner.deniedChannels.includes(c) && !consented.includes(c));
   return {
     consented,
     allowed: allowedChannels(learner),
-    usable: usableChannels(learner, !matched),
+    usable: rule.allowed,
     matched,
     learnerName: learner.name,
     learnerPhone: learner.phoneE164,
     learnerEmail: learner.email,
+    tickedOnlyDetails: matched && (newPhone || newEmail),
     stopped: CHANNELS.filter((c) => learner.stoppedChannels.includes(c) && consented.includes(c)),
-    withdrawn: CHANNELS.filter((c) => (ever.has(c) || learner.deniedChannels.includes(c)) && !consented.includes(c)),
+    stoppedHere: denied.filter((c) => !ever.has(c)),
+    withdrawn: CHANNELS.filter((c) => ever.has(c) && !consented.includes(c)),
     purposes: learner.purposes,
     consentedAt: learner.consentedAt?.toISOString() ?? null,
     noticeVersion: learner.noticeVersion,

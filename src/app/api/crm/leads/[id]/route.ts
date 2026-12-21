@@ -24,13 +24,15 @@ import { REMARKETING_STATUS_CODE } from "@/lib/crm-reinquiry";
 import { assignLeadTo } from "@/lib/crm-assign";
 import { QualityInputSchema, resolveQualityChange, type QualityChange } from "@/lib/crm-lead-quality-data";
 import { QUALITY_GATE_MESSAGE, QUALITY_REQUIRED_CODE, qualityGate } from "@/lib/crm-lead-quality";
+import { desmaLearnRule } from "@/lib/desma-learn/guards";
+import { forMobileApp, isMobileAppRequest } from "@/lib/desma-learn/mobile";
 
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: { id: string } };
 
 // ── GET /api/crm/leads/[id] ─────────────────────────────────────────────────
-export const GET = withApiHandler(async (_req: Request, { params }: Ctx) => {
+export const GET = withApiHandler(async (req: Request, { params }: Ctx) => {
   const { userId, perms } = await getCurrentUserAndPermissions();
   if (!userId || !perms) throw unauthorized();
   const access = await getCrmAccess(userId, perms);
@@ -41,8 +43,14 @@ export const GET = withApiHandler(async (_req: Request, { params }: Ctx) => {
   // Where Finance is with the enrollment, as the web lead page shows it, so the
   // app can show it too and let the BDE fix one Finance sent back.
   const enrollment = lead.status.code === "enrolled" ? await leadEnrollment(lead.id) : null;
+  // A DESMA LEARN learner on this lead: the only channels that may be used
+  // (src/lib/desma-learn/guards.ts). DesGro Mobile does not honour it yet, so
+  // it gets the lead without the contact details it would misuse (mobile.ts).
+  const rule = await desmaLearnRule({ leadId: lead.id, phoneE164: lead.phoneE164, email: lead.email });
+  const row = serializeLead(lead);
   return NextResponse.json({
-    lead: serializeLead(lead),
+    lead: isMobileAppRequest(req) ? forMobileApp(row, rule?.allowed) : row,
+    desmaLearn: rule?.allowed ?? null,
     canEdit: canEditLead(access, lead, userId),
     canAddNote: canAddNote(access, lead, userId),
     // Whoever may reverse an enrollment may also date one in an earlier month (as on the web).

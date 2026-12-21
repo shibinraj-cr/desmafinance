@@ -5,7 +5,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ lead: { findUnique: vi.fn() } }));
+// No DESMA LEARN learner involved (src/lib/desma-learn/guards.ts).
+const db = vi.hoisted(() => ({ lead: { findUnique: vi.fn() }, desmaLearnLearner: { findMany: vi.fn(async (): Promise<unknown[]> => []) } }));
 const lp = vi.hoisted(() => ({ canSubmitEntries: true, role: "l2" as string | null }));
 const user = vi.hoisted(() => ({ id: "bde1", isAdmin: false }));
 const enrollment = vi.hoisted(() => vi.fn());
@@ -22,7 +23,7 @@ vi.mock("@/lib/lead-pulse-rbac", () => ({
 }));
 vi.mock("@/lib/crm-leads", async (orig) => ({
   ...(await orig<typeof import("@/lib/crm-leads")>()),
-  serializeLead: (l: { id: string }) => ({ id: l.id }),
+  serializeLead: (l: { id: string; phoneE164?: string | null }) => (l.phoneE164 === undefined ? { id: l.id } : { id: l.id, phoneE164: l.phoneE164 }),
 }));
 vi.mock("@/lib/crm-enrollment", () => ({ leadEnrollment: enrollment }));
 
@@ -109,5 +110,35 @@ describe("GET /api/crm/leads/[id]", () => {
     db.lead.findUnique.mockResolvedValue(leadIn("pipeline"));
     const body = await (await GET(req(), { params })).json();
     expect(body.canBackdate).toBe(true);
+  });
+
+  it("gives the mobile app a DESMA LEARN learner's lead without the number, and says which channels may be used", async () => {
+    const phone = "+919000000001";
+    db.lead.findUnique.mockResolvedValue({ ...leadIn("new"), phoneE164: phone, email: null });
+    const learner = {
+      id: "learner-1",
+      leadId: "lead1",
+      channels: ["call"],
+      stoppedChannels: [],
+      deniedChannels: [],
+      phoneE164: phone,
+      emailKey: null,
+      sharedPhoneE164: null,
+      sharedEmailKey: null,
+      purposes: ["counsellor-call"],
+      lead: { externalKey: "desma-learn:learner-1", phoneE164: phone, altPhoneE164: null, emailKey: null },
+    };
+    db.desmaLearnLearner.findMany.mockResolvedValueOnce([learner]).mockResolvedValueOnce([learner]);
+    const mobile = await (await GET(new Request("http://local/api/crm/leads/lead1", { headers: { authorization: "Bearer app-token" } }), { params })).json();
+    expect(mobile.lead).toEqual({ id: "lead1", phoneE164: null });
+    expect(mobile.desmaLearn).toEqual(["call"]);
+    // The web (a session cookie, no bearer token) still gets it.
+    const web = await (await GET(req(), { params })).json();
+    expect(web.lead).toEqual({ id: "lead1", phoneE164: phone });
+    expect(web.desmaLearn).toEqual(["call"]);
+    // Any other lead is unchanged for the app.
+    const other = await (await GET(new Request("http://local/api/crm/leads/lead1", { headers: { authorization: "Bearer app-token" } }), { params })).json();
+    expect(other.lead).toEqual({ id: "lead1", phoneE164: phone });
+    expect(other.desmaLearn).toBeNull();
   });
 });

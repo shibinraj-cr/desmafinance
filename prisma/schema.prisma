@@ -3383,8 +3383,9 @@ model Lead {
 // ── DESMA LEARN hand-off (src/lib/desma-learn/, DESMA_LEARN.md) ─────────────
 // DESMA LEARN, DESMA's exam-prep app, sends a signed event when a learner says
 // yes to a counsellor call, and when they change or withdraw that consent. The
-// contract is DESMA LEARN's docs/CRM-HANDOFF.md. Nothing here ever holds a
-// contact detail: those live on the Lead, as for any other lead.
+// contract is DESMA LEARN's docs/CRM-HANDOFF.md. Only DesmaLearnLearner holds
+// contact details (the learner's own, as last sent); events and withdrawals
+// never do.
 
 /// One DESMA LEARN learner (learner.id), linked to the one lead their request
 /// created or was matched to. Holds their consent as DESMA LEARN last stated it,
@@ -3414,10 +3415,19 @@ model DesmaLearnLearner {
   /// The learner's name and contact details as DESMA LEARN last sent them (the
   /// consented number for WhatsApp and call, and the address). Kept so the lead
   /// page can show them, and so the guards know the learner's number even when
-  /// it is not (or no longer) the lead's own.
+  /// it is not (or no longer) the lead's own. On a lead the learner was matched
+  /// to they are kept here only, never copied onto the lead.
   name             String?
   phoneE164        String?
   email            String?
+  /// `email` as a match key (trimmed, lower case), as Lead.emailKey.
+  emailKey         String?
+  /// On a lead the learner was matched to: their DESMA LEARN number and
+  /// address as they already were on that lead when it was matched (null when
+  /// not). Those keep the lead's usual rules; a DESMA LEARN detail that was not
+  /// already on the lead may be used only for the channels the learner ticked.
+  sharedPhoneE164  String?
+  sharedEmailKey   String?
   purposes         String[]  @default([])
   /// "adult" (18 or over) or "parent-consent" (under 18, a verified parent's consent).
   ageBasis         String?
@@ -3446,22 +3456,29 @@ model DesmaLearnLearner {
   withdrawals DesmaLearnWithdrawal[]
 
   @@index([phoneE164])
+  @@index([emailKey])
 }
 
 /// Every event DESMA LEARN sent, once per Idempotency-Key, and what DesGro did
 /// with it. No body is kept: it can carry contact details.
 model DesmaLearnEvent {
-  idempotencyKey String   @id
+  idempotencyKey   String   @id
   /// The envelope's own id.
-  eventId        String
+  eventId          String
   /// lead.requested | consent.changed | consent.withdrawn
-  type           String
-  learnerId      String
-  sequence       Int
-  occurredAt     DateTime
+  type             String
+  learnerId        String
+  sequence         Int
+  occurredAt       DateTime
   /// applied | stale | unknown_learner | refused_under_18
-  outcome        String
-  receivedAt     DateTime @default(now())
+  outcome          String
+  /// The channels the learner agreed to after this event, as it reported them
+  /// (a withdrawal's remainingChannels; empty when it withdrew everything or
+  /// could not be read). No contact detail. A withdrawal that arrived before
+  /// its learner's lead uses it to hold those channels back when the older
+  /// lead arrives late.
+  reportedChannels String[] @default([])
+  receivedAt       DateTime @default(now())
 
   @@index([learnerId, sequence])
   @@index([receivedAt])

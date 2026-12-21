@@ -66,6 +66,9 @@ const DEFAULTS: Record<string, () => Record<string, unknown>> = {
     name: null,
     phoneE164: null,
     email: null,
+    emailKey: null,
+    sharedPhoneE164: null,
+    sharedEmailKey: null,
     purposes: [],
     ageBasis: null,
     parentVerifier: null,
@@ -100,6 +103,7 @@ const DEFAULTS: Record<string, () => Record<string, unknown>> = {
     lastInboundAt: null,
     sessionExpiresAt: null,
   }),
+  desmaLearnEvent: () => ({ reportedChannels: [] }),
   desmaLearnWithdrawal: () => ({
     status: "pending",
     attempts: 0,

@@ -16,10 +16,16 @@
  *     and agreed to nothing else.
  *   - On a lead the learner was matched to (someone already in the CRM: an
  *     enquiry, a candidate, a family number), the person's existing
- *     relationship stands. Only what they withdrew, or DesGro stopped, is held
- *     back; a channel merely not ticked in DESMA LEARN is left alone. While
- *     DESMA LEARN reports no channel at all (everything withdrawn, refused as
- *     under 18, an unreadable change) nothing is used.
+ *     relationship stands on the details that lead already held. Only what
+ *     they withdrew, or DesGro stopped, is held back; a channel merely not
+ *     ticked in DESMA LEARN is left alone. While DESMA LEARN reports no
+ *     channel at all (everything withdrawn, refused as under 18, an
+ *     unreadable change) nothing is used.
+ *
+ * Which detail is being used matters too (usableAt): a number or address the
+ * learner gave DESMA LEARN serves only the channels they ticked, unless it was
+ * already on the matched lead; and on the learner's own lead only the number
+ * and address they gave may be used at all.
  *
  * That is enforced through the lead's own opt-out stamps, which every automated
  * sender already honours: `whatsappOptedOutAt` (intro, broadcasts, re-marketing,
@@ -52,6 +58,42 @@ export function usableChannels(learner: LearnerChannels, own: boolean): Channel[
   if (learner.channels.length === 0) return [];
   const denied = learner.deniedChannels ?? [];
   return CHANNELS.filter((c) => allowed.includes(c) || (!denied.includes(c) && !learner.stoppedChannels.includes(c)));
+}
+
+/** The learner's own details, and which of them were already on the existing lead they were matched to. */
+export type LearnerDetails = {
+  phoneE164: string | null;
+  emailKey: string | null;
+  sharedPhoneE164: string | null;
+  sharedEmailKey: string | null;
+};
+
+/**
+ * The channels DesGro may use for this person on this number and address
+ * (either may be unknown): usableChannels, narrowed by which detail it is.
+ *
+ *   - The learner's own DESMA LEARN number (address) serves only what they
+ *     ticked there: they gave it for those channels alone. On a matched lead
+ *     the exception is a detail that was already on that lead when it was
+ *     matched, which keeps the lead's usual rules.
+ *   - Any other number (address) on the learner's own lead is not theirs to
+ *     give (one they replaced, one typed in by hand): nothing by it.
+ *   - Any other detail on a matched lead is the lead's own: its usual rules.
+ */
+export function usableAt(
+  learner: LearnerChannels & LearnerDetails,
+  own: boolean,
+  at: { phoneE164?: string | null; emailKey?: string | null },
+): Channel[] {
+  const ticked = allowedChannels(learner);
+  return usableChannels(learner, own).filter((c) => {
+    const email = c === "email";
+    const value = (email ? at.emailKey : at.phoneE164) ?? null;
+    const theirs = email ? learner.emailKey : learner.phoneE164;
+    if (!value || !theirs) return true;
+    if (value !== theirs) return !own;
+    return own || value === (email ? learner.sharedEmailKey : learner.sharedPhoneE164) || ticked.includes(c);
+  });
 }
 
 /**
@@ -167,7 +209,18 @@ export function withdrawnSummary(withdrawn: readonly Channel[], via: string, all
 export const REFUSED_SUMMARY =
   "DESMA LEARN: request not accepted — the learner is under 18 and the record shows no verified parent's consent. Do not contact this learner by any channel.";
 
-export function stoppedSummary(channels: readonly Channel[], reason: "whatsapp-stop" | "counsellor-request", allowed: readonly Channel[]): string {
+/**
+ * `told`: the channels DESMA LEARN is being told about (the ones the learner
+ * ticked there); the rest of `channels` were stopped in DesGro only.
+ */
+export function stoppedSummary(
+  channels: readonly Channel[],
+  reason: "whatsapp-stop" | "counsellor-request",
+  allowed: readonly Channel[],
+  told: readonly Channel[] = channels,
+): string {
   const who = reason === "whatsapp-stop" ? "The learner replied STOP on WhatsApp" : "A counsellor marked Stop contact";
-  return `${who}: ${channelList(channels)} stopped. DESMA LEARN is being told. ${contactNowLine(allowed)}`;
+  const what = channels.length === CHANNELS.length ? "every channel" : channelList(channels);
+  const tell = told.length ? " DESMA LEARN is being told." : "";
+  return `${who}: ${what} stopped.${tell} ${contactNowLine(allowed)}`;
 }

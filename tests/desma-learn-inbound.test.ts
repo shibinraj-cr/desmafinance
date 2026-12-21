@@ -207,16 +207,17 @@ describe("lead.requested", () => {
     expect(res.body.outcome).toBe("applied");
     expect(leads()).toHaveLength(2);
     expect(learner()!.leadId).toBe(older.id);
-    // Its source and name stay; the learner's address fills the blank.
-    expect(leads()[0]).toMatchObject({ sourceId: "source-meta", candidateName: "Meta enquiry", email: EMAIL });
+    // Its source and name stay, and nothing from DESMA LEARN is copied onto it.
+    expect(leads()[0]).toMatchObject({ sourceId: "source-meta", candidateName: "Meta enquiry", email: null });
     // A Lost lead that matches is not revived into Re-Marketing: the learner agreed to a call, not to marketing.
     expect(reinquiry.recordReInquiry).toHaveBeenCalledWith(
       expect.objectContaining({ leadId: older.id, source: "DESMA LEARN" }),
       { reMarketingStatusId: null },
     );
     expect(rows(db, "crmNotification")).toHaveLength(0);
-    // The learner's own name and details are kept with them, for the card.
-    expect(learner()).toMatchObject({ name: NAME, phoneE164: PHONE, email: EMAIL });
+    // The learner's own name and details are kept with them, for the card;
+    // their number was on the lead already (the match), their address was not.
+    expect(learner()).toMatchObject({ name: NAME, phoneE164: PHONE, email: EMAIL, emailKey: EMAIL, sharedPhoneE164: PHONE, sharedEmailKey: null });
   });
 
   it("on a matched lead, stamps no opt-out for a channel the learner merely did not tick, only for one they withdraw", async () => {
@@ -241,17 +242,17 @@ describe("lead.requested", () => {
     expect(learner()!.heldChannels).toEqual(["whatsapp", "email"]);
   });
 
-  it("puts a changed DESMA LEARN number in a matched lead's second number when that held their previous one", async () => {
-    const consultantTyped = "+919000000009";
-    db.seed("lead", { candidateName: "Meta enquiry", phone: consultantTyped, phoneE164: consultantTyped, email: EMAIL, emailKey: EMAIL, statusId: "stage-new" });
-    await deliver(leadRequested({ sequence: 1, channels: ["whatsapp", "email"] }));
-    // Matched on the address: the learner's number fills the blank second number.
-    expect(leads()[0]).toMatchObject({ phoneE164: consultantTyped, altPhoneE164: PHONE });
+  it("never copies a learner's DESMA LEARN details onto a matched lead, and records which were on it already", async () => {
+    const familyNumber = "+919000000009";
+    db.seed("lead", { candidateName: "Meta enquiry", phone: familyNumber, phoneE164: familyNumber, email: EMAIL, emailKey: EMAIL, statusId: "stage-new" });
+    await deliver(leadRequested({ sequence: 1, channels: ["call", "email"], contact: { call: PHONE, email: EMAIL } }));
+    // Matched on the address: the lead keeps its own details, the learner's number stays with the learner.
+    expect(leads()[0]).toMatchObject({ phoneE164: familyNumber, altPhoneE164: null, email: EMAIL });
+    expect(learner()).toMatchObject({ phoneE164: PHONE, sharedPhoneE164: null, sharedEmailKey: EMAIL });
     const changed = "+919000000003";
-    await deliver(consentChanged({ sequence: 2, channels: ["whatsapp", "email"], contact: { whatsapp: changed, email: EMAIL }, changed: ["whatsapp"] }));
-    // The learner's previous number is replaced; the consultant's own is kept.
-    expect(leads()[0]).toMatchObject({ phoneE164: consultantTyped, altPhoneE164: changed });
-    expect(learner()!.phoneE164).toBe(changed);
+    await deliver(consentChanged({ sequence: 2, channels: ["call", "email"], contact: { call: changed, email: EMAIL }, changed: ["call"] }));
+    expect(leads()[0]).toMatchObject({ phoneE164: familyNumber, altPhoneE164: null });
+    expect(learner()).toMatchObject({ phoneE164: changed, sharedPhoneE164: null });
   });
 
   it("does not link a second learner to a lead another learner already holds", async () => {
@@ -320,6 +321,35 @@ describe("ordering", () => {
     // The lead the learner then withdrew from, retried late: never created.
     expect((await deliver(leadRequested({ sequence: 1 }))).body.outcome).toBe("stale");
     expect(leads()).toHaveLength(0);
+  });
+
+  it("applies a lead that arrives after its learner withdrew one channel, without that channel (a dead-lettered lead re-sent)", async () => {
+    // The lead (WhatsApp and call) was dead-lettered; the learner then withdrew WhatsApp.
+    expect((await deliver(consentWithdrawn({ sequence: 2, withdrawn: ["whatsapp"], remaining: ["call"] }))).body.outcome).toBe("unknown_learner");
+    expect(rows(db, "desmaLearnEvent")[0]).toMatchObject({ type: "consent.withdrawn", reportedChannels: ["call"] });
+    // Re-sent with --retry-dead: DESMA LEARN scrubbed the WhatsApp detail, the record still lists it.
+    const late = leadRequested({ sequence: 1, channels: ["call"], contact: { call: PHONE } });
+    late.data.consent = consentRecord(["whatsapp", "call"]);
+    expect((await deliver(late)).body.outcome).toBe("applied");
+    expect(leads()).toHaveLength(1);
+    expect(learner()).toMatchObject({ channels: ["call"], deniedChannels: ["whatsapp"], lastSequence: 1 });
+    expect(learner()!.withdrawnAt).toBeInstanceOf(Date);
+    expect(leads()[0].whatsappOptedOutAt).toBeInstanceOf(Date);
+    expect(String(activities("CONSENT_CHANGED").at(-1)!.summary)).toContain("A withdrawal of WhatsApp reached DesGro before this request");
+    // Only a withdrawal came first, so no later change is reported as missed.
+    expect(String(activities("CONSENT_CHANGED").at(-1)!.summary)).not.toContain("A later change from DESMA LEARN");
+    // The Marketing Admins are told, as for any new lead, with the channel that is left.
+    expect(String(rows(db, "crmNotification")[0].body)).toContain("Contact only by Phone call");
+  });
+
+  it("holds back a withdrawn channel even when the late lead still carries its detail", async () => {
+    await deliver(consentWithdrawn({ sequence: 2, withdrawn: ["whatsapp"], remaining: ["email"] }));
+    const res = await deliver(leadRequested({ sequence: 1, channels: ["whatsapp", "email"] }));
+    expect(res.body.outcome).toBe("applied");
+    expect(learner()).toMatchObject({ channels: ["email"], deniedChannels: ["whatsapp"] });
+    // The withdrawn channel's number is not kept: the email was all that was left.
+    expect(leads()[0]).toMatchObject({ phoneE164: null, email: EMAIL });
+    expect(learner()!.phoneE164).toBeNull();
   });
 
   it("a later change that could not be applied does not make the lead stale (a dead-lettered lead re-sent with --retry-dead)", async () => {

@@ -23,6 +23,7 @@ import { EnrollCelebration } from "@/components/EnrollCelebration";
 import { EnrollSheet } from "@/components/crm/EnrollSheet";
 import type { EnrollmentDTO } from "@/lib/crm-enrollment";
 import type { DesmaLearnCardDTO } from "@/lib/desma-learn/card";
+import type { DesmaLearnRule } from "@/lib/desma-learn/guards";
 import { CHANNEL_LABEL, CHANNELS, channelList, type Channel } from "@/lib/desma-learn/events";
 import { CallRuleNote, notAgreedTitle } from "@/components/crm/DesmaLearnContact";
 import { ENROLLMENT_STATUS_LABEL, MIN_FIRST_PAYMENT } from "@/lib/crm-enroll-confirm";
@@ -375,6 +376,7 @@ export function LeadDetail({
   referral,
   enrollment = null,
   desmaLearn = null,
+  contactRule = null,
 }: {
   lead: LeadRow;
   notes: NoteRow[];
@@ -394,6 +396,12 @@ export function LeadDetail({
   enrollment?: EnrollmentDTO | null;
   /** A lead from (or matched by) DESMA LEARN: what the learner agreed to (src/lib/desma-learn/card.ts). */
   desmaLearn?: DesmaLearnCardDTO | null;
+  /**
+   * A DESMA LEARN learner is involved in this lead (linked to it, or on its
+   * number or address): the channels that may be used on it, as every sender
+   * checks them (src/lib/desma-learn/guards.ts). Null for any other lead.
+   */
+  contactRule?: DesmaLearnRule | null;
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<"overview" | "tasks" | "transactions" | "whatsapp" | "instagram" | "history">("overview");
@@ -520,8 +528,8 @@ export function LeadDetail({
           <div className="flex items-center gap-base">
             {canEdit && (
               <>
-                <CommButton icon="mail" label="Email" onClick={() => setComm("email")} blocked={desmaLearnBlocked(desmaLearn, "email")} />
-                <CommButton icon="chat" label="WhatsApp" onClick={() => setComm("whatsapp")} blocked={desmaLearnBlocked(desmaLearn, "whatsapp")} />
+                <CommButton icon="mail" label="Email" onClick={() => setComm("email")} blocked={desmaLearnBlocked(contactRule, "email")} />
+                <CommButton icon="chat" label="WhatsApp" onClick={() => setComm("whatsapp")} blocked={desmaLearnBlocked(contactRule, "whatsapp")} />
                 {/* Always opens, so a call the learner made to us can still be logged; the dialog shows no number to call when calls are not agreed. */}
                 <CommButton icon="call" label="Call" onClick={() => setComm("call")} />
               </>
@@ -581,7 +589,7 @@ export function LeadDetail({
                 rewardEarned={referral.rewardEarned}
                 canSetReferrer={access.canAssign}
               />
-              <ReferralCard lead={lead} referral={referral} canSwitch={access.canAssign} />
+              <ReferralCard lead={lead} referral={referral} canSwitch={access.canAssign} contactRule={contactRule} />
             </div>
           </div>
         </>
@@ -620,7 +628,7 @@ export function LeadDetail({
       {comm === "call" && (
         <CallModal
           lead={lead}
-          desmaLearn={desmaLearn ? desmaLearn.usable : null}
+          desmaLearn={contactRule ? contactRule.allowed : null}
           subStatuses={masters.subStatuses}
           onClose={() => setComm(null)}
           onQualityRequired={requireQuality}
@@ -646,9 +654,9 @@ export function LeadDetail({
 }
 
 /** Why a DESMA LEARN lead may not be contacted by this channel, or null when it may. */
-function desmaLearnBlocked(data: DesmaLearnCardDTO | null, channel: Channel): string | null {
-  if (!data || data.usable.includes(channel)) return null;
-  return notAgreedTitle(channel, data.usable);
+function desmaLearnBlocked(rule: DesmaLearnRule | null, channel: Channel): string | null {
+  if (!rule || rule.allowed.includes(channel)) return null;
+  return notAgreedTitle(channel, rule.allowed);
 }
 
 function CommButton({ icon, label, onClick, blocked = null }: { icon: string; label: string; onClick: () => void; blocked?: string | null }) {
@@ -2635,7 +2643,7 @@ function DesmaLearnCard({ leadId, data, canEdit }: { leadId: string; data: Desma
 
   const chip = (c: Channel) => {
     const allowed = data.allowed.includes(c);
-    const stopped = data.stopped.includes(c);
+    const stopped = data.stopped.includes(c) || data.stoppedHere.includes(c);
     const withdrawn = data.withdrawn.includes(c);
     // On a lead that was already in the CRM, a channel the learner did not tick
     // keeps the lead's usual rules: only a withdrawal or a stop takes it away.
@@ -2651,7 +2659,7 @@ function DesmaLearnCard({ leadId, data, canEdit }: { leadId: string; data: Desma
         <span className="font-semibold">{CHANNEL_LABEL[c]}</span>
         <span className="inline-flex items-center gap-xs">
           {state}
-          {allowed && canEdit && (
+          {(allowed || usual) && canEdit && (
             <button
               type="button"
               className="underline font-semibold disabled:opacity-60"
@@ -2692,6 +2700,17 @@ function DesmaLearnCard({ leadId, data, canEdit }: { leadId: string; data: Desma
       {data.stopped.length > 0 && (
         <p className="text-label-sm text-on-surface-variant">
           {channelList(data.stopped)} stopped here; DESMA LEARN is being told and will confirm.
+        </p>
+      )}
+      {data.stoppedHere.length > 0 && (
+        <p className="text-label-sm text-on-surface-variant">
+          {channelList(data.stoppedHere)} stopped here. The learner never gave {data.stoppedHere.length > 1 ? "them" : "it"} in DESMA LEARN, so only
+          they can give {data.stoppedHere.length > 1 ? "them" : "it"}, there.
+        </p>
+      )}
+      {data.tickedOnlyDetails && (
+        <p className="text-label-sm text-on-surface-variant">
+          Their DESMA LEARN details below are kept here, not copied onto this lead: use them only for the channels marked Agreed.
         </p>
       )}
       <dl className="grid grid-cols-[auto_1fr] gap-x-md gap-y-xs text-label-sm">
@@ -2759,7 +2778,7 @@ function DesmaLearnCard({ leadId, data, canEdit }: { leadId: string; data: Desma
         </div>
       )}
       {(data.usable.includes("call") || data.consented.includes("call")) && <CallRuleNote />}
-      {canEdit && data.allowed.length > 1 && (
+      {canEdit && data.usable.length > 0 && (
         <button type="button" className={linkBtn} disabled={busy !== null} onClick={() => stop("all")}>
           <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
             block
@@ -2782,7 +2801,18 @@ function DesmaLearnCard({ leadId, data, canEdit }: { leadId: string; data: Desma
   );
 }
 
-function ReferralCard({ lead, referral, canSwitch }: { lead: LeadRow; referral: LeadReferralDTO; canSwitch: boolean }) {
+function ReferralCard({
+  lead,
+  referral,
+  canSwitch,
+  contactRule = null,
+}: {
+  lead: LeadRow;
+  referral: LeadReferralDTO;
+  canSwitch: boolean;
+  /** A DESMA LEARN learner on this lead (guards.ts): no WhatsApp share to them unless they agreed to WhatsApp and to marketing. */
+  contactRule?: DesmaLearnRule | null;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<null | "link" | "message">(null);
@@ -2858,18 +2888,29 @@ function ReferralCard({ lead, referral, canSwitch }: { lead: LeadRow; referral: 
               </span>
               {copied === "message" ? "Copied" : "Copy message"}
             </button>
-            <a
-              href={whatsappShareHref(lead.phoneE164, message)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={linkBtn}
-              title={lead.phoneE164 ? `Opens WhatsApp to ${lead.phoneE164} with the message ready` : "Opens WhatsApp to pick a chat"}
-            >
-              <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
-                send
+            {contactRule && (!contactRule.allowed.includes("whatsapp") || !contactRule.marketing) ? (
+              // The referral message is marketing, and a DESMA LEARN learner
+              // agreed only to a counsellor call (and perhaps not to WhatsApp).
+              <span
+                className="inline-flex items-center text-caption text-on-surface-variant"
+                title="DESMA LEARN learner: they agreed to a counsellor call, not to marketing, so the referral message is not sent to their WhatsApp. Give them the link only if they ask for it."
+              >
+                No WhatsApp share (DESMA LEARN)
               </span>
-              WhatsApp
-            </a>
+            ) : (
+              <a
+                href={whatsappShareHref(lead.phoneE164, message)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={linkBtn}
+                title={lead.phoneE164 ? `Opens WhatsApp to ${lead.phoneE164} with the message ready` : "Opens WhatsApp to pick a chat"}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
+                  send
+                </span>
+                WhatsApp
+              </a>
+            )}
           </div>
         </>
       )}

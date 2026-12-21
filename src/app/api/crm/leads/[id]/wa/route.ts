@@ -9,6 +9,8 @@ import { canViewConversation } from "@/lib/wa/access";
 import { leadOwnersForPhone } from "@/lib/wa/identity";
 import { getWaProvider } from "@/lib/wa/registry";
 import { filterTemplatesFor, leadPulseRoleOf, loadTemplateGrants, templateKey } from "@/lib/wa/template-access";
+import { desmaLearnRule } from "@/lib/desma-learn/guards";
+import { isMobileAppRequest } from "@/lib/desma-learn/mobile";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -32,7 +34,7 @@ const MESSAGE_LIMIT = 200;
  * thread itself is separately scoped by canViewConversation, because a lead is a
  * name and a stage while a conversation is the candidate's own words.
  */
-export const GET = withApiHandler(async (_req: Request, { params }: { params: { id: string } }) => {
+export const GET = withApiHandler(async (req: Request, { params }: { params: { id: string } }) => {
   const { userId, perms } = await getCurrentUserAndPermissions();
   if (!userId || !perms) throw unauthorized();
 
@@ -181,10 +183,15 @@ export const GET = withApiHandler(async (_req: Request, { params }: { params: { 
   // they came to read.
   if (conversation.unreadCount > 0 && canReply) await markConversationRead(conversation.id);
 
+  // DesGro Mobile opens the counsellor's own WhatsApp to this number whatever a
+  // DESMA LEARN learner agreed to, so it does not get the number of one
+  // (src/lib/desma-learn/mobile.ts). Replies in the thread go through DesGro.
+  const hideNumber = isMobileAppRequest(req) && !!(await desmaLearnRule({ leadId: lead.id, phoneE164: conversation.phoneE164 }));
+
   return NextResponse.json({
     conversation: {
       id: conversation.id,
-      phoneE164: conversation.phoneE164,
+      phoneE164: hideNumber ? null : conversation.phoneE164,
       status: conversation.status,
       lastMessageAt: conversation.lastMessageAt,
       lastInboundAt: conversation.lastInboundAt,
