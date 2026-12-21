@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { buildCandidateInvoicePdf, inr, plain, stampWatermark, totalText, type InvoicePdfInput } from "@/lib/invoices/pdf";
 import { amountInWords, splitGst } from "@/lib/invoices/core";
+import { issuedGstin, pdfInputFromIssued, type InvoiceSnapshot } from "@/lib/invoices/rebuild";
 
 const font = new Uint8Array(readFileSync(join(__dirname, "..", "public", "fonts", "esign", "NotoSans-Regular.ttf")));
 
@@ -87,6 +88,48 @@ describe("candidate invoice PDF", () => {
       input({ issuer: { ...input().issuer, headerLines: `1 Sample Road\nGSTIN: ${gstin.toLowerCase()}`, gstin } }),
     );
     expect((await pageText(bytes)).toUpperCase().split(gstin).length - 1).toBe(1);
+  });
+
+  it("rebuilds an issued invoice from its snapshot: same text, plus the GSTIN when it was issued without one", async () => {
+    const issued = input();
+    const snap: InvoiceSnapshot = {
+      layout: issued.layout,
+      title: issued.title,
+      issuer: issued.issuer,
+      hsn: issued.hsn,
+      intakeMonth: issued.intakeMonth,
+      note: issued.note,
+      bankLines: issued.bankLines,
+      lutLine: issued.lutLine,
+      words: issued.words,
+    };
+    const row = {
+      entityCode: "DIPL",
+      currency: issued.currency,
+      billToName: issued.billTo.name,
+      billToAddress: issued.billTo.lines.join("\n"),
+      description: issued.description,
+      placeOfSupply: issued.placeOfSupply,
+      taxableAmount: issued.amount,
+      cgst: issued.tax!.cgst,
+      sgst: issued.tax!.sgst,
+      igst: issued.tax!.igst,
+      totalAmount: issued.total,
+      receivedInr: issued.receivedInr,
+    };
+    const at = { number: issued.number, invoiceDate: issued.invoiceDate, entityGstin: "32ABCDE1234F1Z5", signature: null, logoPng: null, unicodeFont: font };
+    const before = await pageText(await buildCandidateInvoicePdf(issued));
+    const after = await pageText(await buildCandidateInvoicePdf(pdfInputFromIssued(row, snap, at)));
+    expect(after.replace("GSTIN: 32ABCDE1234F1Z5", "")).toBe(before);
+    expect(after).toContain("GSTIN: 32ABCDE1234F1Z5");
+  });
+
+  it("takes the GSTIN an issued invoice froze, else the company's, and never for the UAE company", () => {
+    const snap = (gstin?: string) => ({ issuer: { ...input().issuer, gstin } }) as InvoiceSnapshot;
+    expect(issuedGstin("DIPL", snap("32AAAAA0000A1Z5"), "32BBBBB0000B1Z5")).toBe("32AAAAA0000A1Z5");
+    expect(issuedGstin("DIPL", snap(), "32BBBBB0000B1Z5")).toBe("32BBBBB0000B1Z5");
+    expect(issuedGstin("DIPL", snap(), null)).toBeNull();
+    expect(issuedGstin("DLLC", snap("32AAAAA0000A1Z5"), "32BBBBB0000B1Z5")).toBeNull();
   });
 
   it("stamps a copy and leaves the original untouched", async () => {
