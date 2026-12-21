@@ -32,6 +32,7 @@ import { loadLeadReferral } from "@/lib/crm-referral";
 import { siteBaseUrlFromHeaders } from "@/lib/site-url";
 import { partyViewerAccess } from "@/lib/invoices/server";
 import { leadEnrollment } from "@/lib/crm-enrollment";
+import { loadDesmaLearnCard } from "@/lib/desma-learn/card";
 import { LeadDetail } from "./client";
 
 export const dynamic = "force-dynamic";
@@ -260,6 +261,10 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
   // stay out of the page data the BDE's browser receives.
   const enrollment = lead.status.code === "enrolled" ? await leadEnrollment(lead.id).then((e) => (e ? { ...e, checkedByName: null, returnNote: null } : null)) : null;
 
+  // A lead from (or matched by) DESMA LEARN: what the learner agreed to, which
+  // decides which channels may be used at all (src/lib/desma-learn/).
+  const desmaLearn = await loadDesmaLearnCard(lead.id);
+
   return (
     <>
       <TopBar
@@ -293,6 +298,7 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
           taskReminders={taskReminders}
           referral={referral}
           enrollment={enrollment}
+          desmaLearn={desmaLearn}
           access={{
             isAdmin: access.isAdmin,
             canAssign: access.canAssign,

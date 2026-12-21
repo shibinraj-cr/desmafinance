@@ -22,6 +22,8 @@ import { StatusPill, TemperaturePill, type StatusOpt, type Opt, type BdeOpt } fr
 import { EnrollCelebration } from "@/components/EnrollCelebration";
 import { EnrollSheet } from "@/components/crm/EnrollSheet";
 import type { EnrollmentDTO } from "@/lib/crm-enrollment";
+import type { DesmaLearnCardDTO } from "@/lib/desma-learn/card";
+import { CHANNEL_LABEL, CHANNELS, channelList, type Channel } from "@/lib/desma-learn/events";
 import { ENROLLMENT_STATUS_LABEL, MIN_FIRST_PAYMENT } from "@/lib/crm-enroll-confirm";
 import { formatEnrollDate } from "@/lib/crm-enroll-date";
 import { NextStepDialog, type NextStepPayload } from "@/components/crm/NextStepDialog";
@@ -220,6 +222,7 @@ const ACTIVITY_ICON: Record<string, string> = {
   AD_REFERRAL: "campaign",
   LEAD_CHECKIN_SENT: "fact_check",
   LEAD_CHECKIN_ANSWER: "rate_review",
+  CONSENT_CHANGED: "privacy_tip",
 };
 
 function Avatar({ name }: { name: string | null }) {
@@ -370,6 +373,7 @@ export function LeadDetail({
   taskReminders,
   referral,
   enrollment = null,
+  desmaLearn = null,
 }: {
   lead: LeadRow;
   notes: NoteRow[];
@@ -387,6 +391,8 @@ export function LeadDetail({
   referral: LeadReferralDTO;
   /** The enrollment confirmation and where Finance is with it (src/lib/crm-enrollment.ts). */
   enrollment?: EnrollmentDTO | null;
+  /** A lead from (or matched by) DESMA LEARN: what the learner agreed to (src/lib/desma-learn/card.ts). */
+  desmaLearn?: DesmaLearnCardDTO | null;
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<"overview" | "tasks" | "transactions" | "whatsapp" | "instagram" | "history">("overview");
@@ -513,9 +519,9 @@ export function LeadDetail({
           <div className="flex items-center gap-base">
             {canEdit && (
               <>
-                <CommButton icon="mail" label="Email" onClick={() => setComm("email")} />
-                <CommButton icon="chat" label="WhatsApp" onClick={() => setComm("whatsapp")} />
-                <CommButton icon="call" label="Call" onClick={() => setComm("call")} />
+                <CommButton icon="mail" label="Email" onClick={() => setComm("email")} blocked={desmaLearnBlocked(desmaLearn, "email")} />
+                <CommButton icon="chat" label="WhatsApp" onClick={() => setComm("whatsapp")} blocked={desmaLearnBlocked(desmaLearn, "whatsapp")} />
+                <CommButton icon="call" label="Call" onClick={() => setComm("call")} blocked={desmaLearnBlocked(desmaLearn, "call")} />
               </>
             )}
             {access.canSendAgreements && (
@@ -554,6 +560,7 @@ export function LeadDetail({
               <Timeline lead={lead} notes={notes} timeline={timeline} canEdit={canEdit} access={access} />
             </div>
             <div className="lg:col-span-1 space-y-lg">
+              {desmaLearn && <DesmaLearnCard leadId={lead.id} data={desmaLearn} canEdit={canEdit} />}
               <DealCard
                 lead={lead}
                 masters={masters}
@@ -611,6 +618,7 @@ export function LeadDetail({
       {comm === "call" && (
         <CallModal
           lead={lead}
+          desmaLearn={!!desmaLearn}
           subStatuses={masters.subStatuses}
           onClose={() => setComm(null)}
           onQualityRequired={requireQuality}
@@ -635,12 +643,21 @@ export function LeadDetail({
   );
 }
 
-function CommButton({ icon, label, onClick }: { icon: string; label: string; onClick: () => void }) {
+/** Why a DESMA LEARN lead may not be contacted by this channel, or null when it may. */
+function desmaLearnBlocked(data: DesmaLearnCardDTO | null, channel: Channel): string | null {
+  if (!data || data.allowed.includes(channel)) return null;
+  const instead = data.allowed.length ? `Contact only by ${channelList(data.allowed)}.` : "Do not contact this learner by any channel.";
+  return `The learner did not agree to ${CHANNEL_LABEL[channel]} in DESMA LEARN, or withdrew it. ${instead}`;
+}
+
+function CommButton({ icon, label, onClick, blocked = null }: { icon: string; label: string; onClick: () => void; blocked?: string | null }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-xs h-9 px-md rounded-lg border border-outline-variant text-on-surface-variant text-label-sm font-semibold hover:bg-surface-container-low transition"
+      disabled={!!blocked}
+      title={blocked ?? undefined}
+      className="inline-flex items-center gap-xs h-9 px-md rounded-lg border border-outline-variant text-on-surface-variant text-label-sm font-semibold hover:bg-surface-container-low transition disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
     >
       <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
         {icon}
@@ -2575,6 +2592,184 @@ function LeadInfoCard({
 const linkBtn =
   "inline-flex items-center gap-xs h-9 px-md rounded-lg border border-outline-variant text-on-surface-variant text-label-sm font-semibold hover:bg-surface-container-low transition disabled:opacity-60";
 
+// ── DESMA LEARN ──────────────────────────────────────────────────────────────
+
+const TRACK_LABEL: Record<string, string> = { "nclex-rn": "NCLEX-RN", oet: "OET", iqn: "IQN", osce: "OSCE" };
+
+/** "united-kingdom" → "United Kingdom", "year-4" → "Year 4". */
+function humanizeSlug(v: string | null): string | null {
+  if (!v) return null;
+  return TRACK_LABEL[v] ?? v.split("-").map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
+}
+
+/**
+ * The calling rule for a DESMA LEARN lead (CRM-HANDOFF.md, "Calls"): India's
+ * TRAI telemarketing rules apply, so only DESMA's registered 140- or 1600-series
+ * numbers, never a counsellor's own mobile, until DESMA's legal review says otherwise.
+ */
+function CallRuleNote() {
+  return (
+    <div className="rounded-lg bg-amber-50 text-amber-900 border border-amber-200 px-md py-sm text-label-sm flex gap-xs">
+      <span className="material-symbols-outlined shrink-0" style={{ fontSize: 16 }}>
+        gpp_maybe
+      </span>
+      <span>
+        Call only from DESMA&apos;s TRAI-registered <strong>140-series or 1600-series</strong> number, never from a personal
+        mobile, until DESMA&apos;s legal review says otherwise.
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Where a DESMA LEARN lead came from and what the learner agreed to. The
+ * channels shown here are the only ones that may be used; "Stop contact" ends
+ * one (or all) at once and tells DESMA LEARN. Coverage is how many questions
+ * were answered per area — never a score or a prediction.
+ */
+function DesmaLearnCard({ leadId, data, canEdit }: { leadId: string; data: DesmaLearnCardDTO; canEdit: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function stop(channel: Channel | "all") {
+    const what = channel === "all" ? "every channel" : CHANNEL_LABEL[channel];
+    if (!confirm(`Stop contact by ${what}? This takes effect at once and DESMA LEARN is told. Only the learner can give it back, in DESMA LEARN.`)) return;
+    setBusy(channel);
+    setError(null);
+    const res = await fetch(`/api/crm/leads/${leadId}/desma-learn/stop`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channel }),
+    });
+    setBusy(null);
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => ({}))) as { message?: string };
+      setError(payload.message || `Couldn't stop contact (HTTP ${res.status}).`);
+      return;
+    }
+    router.refresh();
+  }
+
+  const chip = (c: Channel) => {
+    const allowed = data.allowed.includes(c);
+    const stopped = data.stopped.includes(c);
+    const withdrawn = data.withdrawn.includes(c);
+    const state = allowed ? "Agreed" : stopped ? "Stopped" : withdrawn ? "Withdrawn" : "Not ticked";
+    const cls = allowed
+      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+      : stopped || withdrawn
+        ? "bg-red-50 text-red-800 border-red-200"
+        : "bg-surface-container-low text-on-surface-variant border-outline-variant";
+    return (
+      <div key={c} className={`flex items-center justify-between gap-xs rounded-lg border px-md py-xs text-label-sm ${cls}`}>
+        <span className="font-semibold">{CHANNEL_LABEL[c]}</span>
+        <span className="inline-flex items-center gap-xs">
+          {state}
+          {allowed && canEdit && (
+            <button
+              type="button"
+              className="underline font-semibold disabled:opacity-60"
+              disabled={busy !== null}
+              onClick={() => stop(c)}
+            >
+              {busy === c ? "Stopping…" : "Stop contact"}
+            </button>
+          )}
+        </span>
+      </div>
+    );
+  };
+
+  const cov = data.coverage;
+  const facts = [humanizeSlug(data.track), humanizeSlug(data.destination), humanizeSlug(data.yearOfStudy)].filter(Boolean).join(" · ");
+  return (
+    <div className={cardCls}>
+      <CardHeading icon="school" color="#0ea5e9">DESMA LEARN</CardHeading>
+      <p className="text-body-md text-on-surface-variant">
+        Source <strong>DESMA LEARN</strong>: the learner asked for a counsellor call. Contact only by the channels marked Agreed.
+      </p>
+      {data.refusedAt && data.allowed.length === 0 && (
+        <div className="rounded-lg bg-red-50 text-red-800 border border-red-200 px-md py-sm text-label-sm">
+          Not accepted: the learner is under 18 and there is no verified parent&apos;s consent. Do not contact.
+        </div>
+      )}
+      <div className="space-y-xs">{CHANNELS.map(chip)}</div>
+      {data.stopped.length > 0 && (
+        <p className="text-label-sm text-on-surface-variant">
+          {channelList(data.stopped)} stopped here; DESMA LEARN is being told and will confirm.
+        </p>
+      )}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-md gap-y-xs text-label-sm">
+        <dt className="text-on-surface-variant">Agreed</dt>
+        <dd className="text-on-surface">{data.consentedAt ? fmtDateTime(data.consentedAt) : "—"}</dd>
+        <dt className="text-on-surface-variant">Privacy notice</dt>
+        <dd className="text-on-surface">
+          {data.noticeVersion ?? "—"}
+          {data.noticeLanguage ? ` (${data.noticeLanguage === "ml" ? "Malayalam" : data.noticeLanguage === "en" ? "English" : data.noticeLanguage})` : ""}
+        </dd>
+        <dt className="text-on-surface-variant">Age</dt>
+        <dd className="text-on-surface">
+          {data.ageBasis === "adult" ? "18 or over" : data.parentVerified ? "Under 18, parent's consent verified" : "Not confirmed"}
+        </dd>
+        {data.withdrawnAt && (
+          <>
+            <dt className="text-on-surface-variant">Withdrawn</dt>
+            <dd className="text-on-surface">
+              {fmtDateTime(data.withdrawnAt)}
+              {data.withdrawn.length ? ` (${channelList(data.withdrawn)})` : ""}
+            </dd>
+          </>
+        )}
+        {facts && (
+          <>
+            <dt className="text-on-surface-variant">Studying</dt>
+            <dd className="text-on-surface">{facts}</dd>
+          </>
+        )}
+      </dl>
+      {cov && (
+        <div className="space-y-xs">
+          <div className="text-label-sm text-on-surface-variant">
+            Coverage, not a score: questions answered per area. {cov.areasWithEnoughEvidence} of {cov.areasNeeded} areas needed have{" "}
+            {cov.perAreaNeeded} or more.
+          </div>
+          {cov.areas.length > 0 && (
+            <ul className="text-label-sm space-y-[2px]">
+              {cov.areas.map((a) => (
+                <li key={a.area} className="flex justify-between gap-xs">
+                  <span className="text-on-surface-variant truncate">{a.area}</span>
+                  <span className={a.answered >= cov.perAreaNeeded ? "text-emerald-700 font-semibold" : "text-on-surface"}>{a.answered}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {(data.allowed.includes("call") || data.consented.includes("call")) && <CallRuleNote />}
+      {canEdit && data.allowed.length > 1 && (
+        <button type="button" className={linkBtn} disabled={busy !== null} onClick={() => stop("all")}>
+          <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
+            block
+          </span>
+          {busy === "all" ? "Stopping…" : "Stop all contact"}
+        </button>
+      )}
+      {data.withdrawals.length > 0 && (
+        <div className="text-label-sm text-on-surface-variant space-y-[2px]">
+          {data.withdrawals.map((w) => (
+            <div key={w.id}>
+              {w.reason === "whatsapp-stop" ? "STOP on WhatsApp" : "Counsellor stop"} ({w.channels.includes("all") ? "all" : w.channels.join(", ")}), {fmtDateTime(w.createdAt)}:{" "}
+              {w.status === "sent" ? "DESMA LEARN told" : `telling DESMA LEARN${w.attempts > 0 ? ` (${w.attempts} ${w.attempts === 1 ? "try" : "tries"})` : ""}`}
+            </div>
+          ))}
+        </div>
+      )}
+      {error && <p className="text-label-sm text-error">{error}</p>}
+    </div>
+  );
+}
+
 function ReferralCard({ lead, referral, canSwitch }: { lead: LeadRow; referral: LeadReferralDTO; canSwitch: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -3165,11 +3360,14 @@ function toLocalInput(d: Date): string {
  */
 function CallModal({
   lead,
+  desmaLearn = false,
   subStatuses,
   onClose,
   onQualityRequired,
 }: {
   lead: LeadRow;
+  /** A DESMA LEARN lead: the TRAI calling rule is shown before the number. */
+  desmaLearn?: boolean;
   subStatuses: DetailMasters["subStatuses"];
   onClose: () => void;
   onQualityRequired: (gate?: QualityGate) => void;
@@ -3227,6 +3425,7 @@ function CallModal({
 
   return (
     <Modal title="Log call" onClose={onClose} busy={busy}>
+      {desmaLearn && <CallRuleNote />}
       {lead.phone ? (
         <a href={`tel:${lead.phone}`} className={primaryBtn + " inline-flex items-center gap-xs w-full justify-center"}>
           <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
