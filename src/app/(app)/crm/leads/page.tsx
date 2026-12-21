@@ -17,6 +17,7 @@ import {
 import { isEmailConfigured } from "@/lib/mailer";
 import { listMessageTemplates } from "@/lib/crm-message-templates";
 import { handoverPrefill } from "@/lib/crm-handover-data";
+import { desmaLearnRules } from "@/lib/desma-learn/guards";
 import { LeadsToolbar, LeadsTable } from "./client";
 
 export const dynamic = "force-dynamic";
@@ -112,6 +113,10 @@ export default async function LeadsPage({ searchParams }: { searchParams: SP }) 
     listMessageTemplates({ channel: "email", activeOnly: true }),
   ]);
 
+  // DESMA LEARN learners on this page: their row links offer only the channels
+  // they agreed to (one query for the page).
+  const contactRules = await desmaLearnRules(rows);
+
   // Fresh leads assigned to the signed-in BDE — drives the "My new leads" chip
   // count (only the BDE's own queue matters; 0 for non-assignees).
   const newLeadsCount = access.isBde ? await countNewLeadsAssignedTo(userId) : 0;
@@ -171,6 +176,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: SP }) 
           masters={masters}
           access={accessProps}
           templates={emailTemplates}
+          contactRules={contactRules}
         />
       </div>
     </>

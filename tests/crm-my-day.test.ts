@@ -35,13 +35,13 @@ describe("firstLeadId — the order the page lists the work", () => {
     const day: MyDay = {
       ...empty,
       waiting: [{ conversationId: "c", leadId: "L-wa", candidateName: "A", phoneE164: "+91", waitingSince: null, windowHoursLeft: 3 }],
-      tasks: [{ taskId: "t", leadId: "L-task", candidateName: "B", phone: null, subject: "s", dueAt: now.toISOString(), overdue: true }],
+      tasks: [{ taskId: "t", leadId: "L-task", candidateName: "B", phone: null, subject: "s", dueAt: now.toISOString(), overdue: true, desmaLearn: null }],
     };
     expect(firstLeadId(day)).toBe("L-wa");
   });
   it("falls through to tasks, and is null with nothing to do", () => {
     expect(
-      firstLeadId({ ...empty, tasks: [{ taskId: "t", leadId: "L-task", candidateName: "B", phone: null, subject: "s", dueAt: now.toISOString(), overdue: false }] }),
+      firstLeadId({ ...empty, tasks: [{ taskId: "t", leadId: "L-task", candidateName: "B", phone: null, subject: "s", dueAt: now.toISOString(), overdue: false, desmaLearn: null }] }),
     ).toBe("L-task");
     expect(firstLeadId(empty)).toBeNull();
   });

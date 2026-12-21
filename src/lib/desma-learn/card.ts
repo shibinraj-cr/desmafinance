@@ -5,14 +5,26 @@
  * or a prediction, CRM-HANDOFF.md).
  */
 import { prisma } from "../prisma";
-import { allowedChannels } from "./consent";
-import { CHANNELS, readConsent, type Channel, type ReadinessCoverage } from "./events";
+import { allowedChannels, usableChannels } from "./consent";
+import { CHANNELS, leadExternalKey, readConsent, type Channel, type ReadinessCoverage } from "./events";
 
 export type DesmaLearnCardDTO = {
   /** What the learner agreed to, as DESMA LEARN last said. */
   consented: Channel[];
-  /** What may be used now (consented, less anything stopped here). */
+  /** What the learner agrees to now (consented, less anything stopped here). */
   allowed: Channel[];
+  /**
+   * What DesGro may use on this lead now. The same as `allowed` on the lead
+   * DESMA LEARN made; on a lead the learner was matched to, everything but
+   * what they withdrew or DesGro stopped (consent.ts, usableChannels).
+   */
+  usable: Channel[];
+  /** The learner was linked to a lead that was already in the CRM. */
+  matched: boolean;
+  /** The learner's name and contact details as DESMA LEARN last sent them. */
+  learnerName: string | null;
+  learnerPhone: string | null;
+  learnerEmail: string | null;
   /** Stopped in DesGro, waiting for DESMA LEARN to confirm. */
   stopped: Channel[];
   /** Agreed to at some point and since withdrawn. */
@@ -53,8 +65,14 @@ export async function loadDesmaLearnCard(leadId: string): Promise<DesmaLearnCard
   const learner = await prisma.desmaLearnLearner.findUnique({
     where: { leadId },
     select: {
+      id: true,
       channels: true,
       stoppedChannels: true,
+      deniedChannels: true,
+      name: true,
+      phoneE164: true,
+      email: true,
+      lead: { select: { externalKey: true } },
       purposes: true,
       ageBasis: true,
       parentVerifier: true,
@@ -81,11 +99,17 @@ export async function loadDesmaLearnCard(leadId: string): Promise<DesmaLearnCard
   const record = readConsent(learner.consent);
   const ever = new Set<string>(consented);
   for (const row of record?.log ?? []) if (row.action !== "withdrawn") row.channels.forEach((c) => ever.add(c));
+  const matched = !!learner.lead && learner.lead.externalKey !== leadExternalKey(learner.id);
   return {
     consented,
     allowed: allowedChannels(learner),
+    usable: usableChannels(learner, !matched),
+    matched,
+    learnerName: learner.name,
+    learnerPhone: learner.phoneE164,
+    learnerEmail: learner.email,
     stopped: CHANNELS.filter((c) => learner.stoppedChannels.includes(c) && consented.includes(c)),
-    withdrawn: CHANNELS.filter((c) => ever.has(c) && !consented.includes(c)),
+    withdrawn: CHANNELS.filter((c) => (ever.has(c) || learner.deniedChannels.includes(c)) && !consented.includes(c)),
     purposes: learner.purposes,
     consentedAt: learner.consentedAt?.toISOString() ?? null,
     noticeVersion: learner.noticeVersion,

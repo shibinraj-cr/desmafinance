@@ -24,6 +24,7 @@ import {
   resolveQualificationOther,
 } from "@/lib/crm-leads";
 import { recordReInquiry, resolveReInquiryContext, notifySupervisorOfReInquiries } from "@/lib/crm-reinquiry";
+import { desmaLearnRules } from "@/lib/desma-learn/guards";
 import { recordAssignmentChange } from "@/lib/crm-contact-data";
 import { findOpenHandoversFor, linkHandovers, resolveHandoverSourceId } from "@/lib/crm-handover-data";
 import { validateReferrer } from "@/lib/crm-referral-reward";
@@ -56,7 +57,9 @@ export const GET = withApiHandler(async (req: Request) => {
     prisma.lead.count({ where }),
   ]);
 
-  return NextResponse.json({ leads: rows.map(serializeLead), total, page, pageSize });
+  // `desmaLearn`: lead id → the only channels that may be used, for the DESMA
+  // LEARN learners on this page (src/lib/desma-learn/guards.ts).
+  return NextResponse.json({ leads: rows.map(serializeLead), total, page, pageSize, desmaLearn: await desmaLearnRules(rows) });
 });
 
 // ── POST /api/crm/leads — create one lead ───────────────────────────────────

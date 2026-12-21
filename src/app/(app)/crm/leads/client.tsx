@@ -21,6 +21,7 @@ import { LeadSearchPicker, type LeadPick } from "@/components/crm/LeadSearchPick
 import { listParam, applyFilterPatch } from "@/lib/filter-params";
 import { QualityPill } from "@/components/crm/LeadQualityPicker";
 import { LEAD_QUALITIES, QUALITY_UNRATED_BUCKETS, qualityBucket } from "@/lib/crm-lead-quality";
+import { CallRuleHint, NotAgreed, mayUse, type DesmaLearnContactRules } from "@/components/crm/DesmaLearnContact";
 
 // ── Shared prop shapes ──────────────────────────────────────────────────────
 export type StatusOpt = { id: string; code: string; label: string; kind: string; color: string | null };
@@ -779,6 +780,7 @@ export function LeadsTable({
   masters,
   access,
   templates,
+  contactRules = {},
 }: {
   leads: LeadRow[];
   total: number;
@@ -787,6 +789,8 @@ export function LeadsTable({
   masters: Masters;
   access: LeadsAccess;
   templates: MessageTemplateDTO[];
+  /** DESMA LEARN leads on this page: the only channels their row links may offer (guards.ts, desmaLearnRules). */
+  contactRules?: DesmaLearnContactRules;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -1639,6 +1643,8 @@ export function LeadsTable({
               ) : (
                 leads.map((lead) => {
                   const canEdit = access.isAdmin || (access.isBde && lead.assignedTo?.id === access.userId);
+                  // A DESMA LEARN learner: no link for a channel they did not agree to.
+                  const rule = contactRules[lead.id] ?? null;
                   return (
                     <tr key={lead.id} className={"border-t border-outline-variant/60 hover:bg-surface-container-low" + (bulk && selected.has(lead.id) ? " bg-primary/5" : "")}>
                       {bulk && (
@@ -1657,20 +1663,35 @@ export function LeadsTable({
                       ))}
                       <Td>
                         <div className="flex items-center justify-end gap-xs">
-                          <CommLink
-                            href={lead.email ? `mailto:${lead.email}` : undefined}
-                            icon="mail"
-                            title="Email"
-                            onClick={canEdit && lead.email ? () => logQuickComm(lead.id, "email") : undefined}
-                          />
-                          <CommLink
-                            href={lead.phoneE164 ? waLink(lead.phoneE164) : undefined}
-                            icon="chat"
-                            title="WhatsApp"
-                            external
-                            onClick={canEdit && lead.phoneE164 ? () => logQuickComm(lead.id, "whatsapp") : undefined}
-                          />
-                          <CommLink href={lead.phone ? `tel:${lead.phone}` : undefined} icon="call" title="Call" />
+                          {rule && !mayUse(rule, "email") ? (
+                            <NotAgreed channel="email" allowed={rule} compact />
+                          ) : (
+                            <CommLink
+                              href={lead.email ? `mailto:${lead.email}` : undefined}
+                              icon="mail"
+                              title="Email"
+                              onClick={canEdit && lead.email ? () => logQuickComm(lead.id, "email") : undefined}
+                            />
+                          )}
+                          {rule && !mayUse(rule, "whatsapp") ? (
+                            <NotAgreed channel="whatsapp" allowed={rule} compact />
+                          ) : (
+                            <CommLink
+                              href={lead.phoneE164 ? waLink(lead.phoneE164) : undefined}
+                              icon="chat"
+                              title="WhatsApp"
+                              external
+                              onClick={canEdit && lead.phoneE164 ? () => logQuickComm(lead.id, "whatsapp") : undefined}
+                            />
+                          )}
+                          {rule && !mayUse(rule, "call") ? (
+                            <NotAgreed channel="call" allowed={rule} compact />
+                          ) : (
+                            <>
+                              <CommLink href={lead.phone ? `tel:${lead.phone}` : undefined} icon="call" title="Call" />
+                              {rule && lead.phone && <CallRuleHint />}
+                            </>
+                          )}
                           <Link
                             href={`/crm/leads/${lead.id}`}
                             className="inline-flex p-xs text-on-surface-variant hover:text-accent transition"
@@ -2103,7 +2124,7 @@ function BulkEmailModal({
                   {progress.failed > 0 && `${progress.failed} failed · `}
                   {progress.skippedNoEmail > 0 && `${progress.skippedNoEmail} had no email · `}
                   {progress.skippedRecent > 0 && `${progress.skippedRecent} skipped (emailed in the last ${BULK_EMAIL_COOLDOWN_DAYS} days) · `}
-                  {progress.skippedOptedOut > 0 && `${progress.skippedOptedOut} skipped (asked not to be emailed) · `}
+                  {progress.skippedOptedOut > 0 && `${progress.skippedOptedOut} skipped (no email consent in DESMA LEARN) · `}
                   {progress.skippedCap > 0 && `${progress.skippedCap} skipped (daily limit) · `}
                   logged on each lead&apos;s timeline.
                 </p>

@@ -1,26 +1,87 @@
 /**
  * What a DESMA LEARN learner's consent means for their lead. Pure: no I/O.
  *
- * Three lists on the learner row decide everything:
+ * Four lists on the learner row decide everything:
  *
  *   channels         what DESMA LEARN last said the learner agrees to;
  *   stoppedChannels  what DesGro itself stopped (a WhatsApp STOP, a counsellor's
  *                    "Stop contact") and DESMA LEARN has not confirmed yet;
+ *   deniedChannels   what the learner withdrew and has not given again;
  *   heldChannels     which of the lead's opt-out stamps this hand-off owns.
  *
- * A channel may be used only when it is in `channels` and not in
- * `stoppedChannels`. That is enforced through the lead's own opt-out stamps,
- * which every automated sender already honours: `whatsappOptedOutAt` (intro,
- * broadcasts, re-marketing, task reminders, Lead Check, agreement invites) and
- * `emailOptedOutAt` (bulk email, email reminders, the lead page's Email,
- * agreement invites). Calls have no automated sender; the lead page shows the
- * rule and hides the call button instead.
+ * Which channels may be used depends on the lead (usableChannels):
+ *
+ *   - On the lead DESMA LEARN made (its own lead), only what the learner agreed
+ *     to: `channels` less `stoppedChannels`. They came to DESMA through the app
+ *     and agreed to nothing else.
+ *   - On a lead the learner was matched to (someone already in the CRM: an
+ *     enquiry, a candidate, a family number), the person's existing
+ *     relationship stands. Only what they withdrew, or DesGro stopped, is held
+ *     back; a channel merely not ticked in DESMA LEARN is left alone. While
+ *     DESMA LEARN reports no channel at all (everything withdrawn, refused as
+ *     under 18, an unreadable change) nothing is used.
+ *
+ * That is enforced through the lead's own opt-out stamps, which every automated
+ * sender already honours: `whatsappOptedOutAt` (intro, broadcasts, re-marketing,
+ * task reminders, Lead Check, agreement invites) and `emailOptedOutAt` (bulk
+ * email, email reminders, the lead page's Email, agreement invites), and by the
+ * guards (guards.ts) for what a person does by hand. Calls have no automated
+ * sender; every call link checks the guards and shows the 140/1600 rule.
  */
-import { CHANNELS, channelList, type Channel } from "./events";
+import { CHANNELS, channelList, type Channel, type ConsentRecord } from "./events";
 
-/** The channels DesGro may use now. */
+/** The channels the learner agrees to now: what DESMA LEARN reports, less DesGro's own unconfirmed stops. */
 export function allowedChannels(learner: { channels: readonly string[]; stoppedChannels: readonly string[] }): Channel[] {
   return CHANNELS.filter((c) => learner.channels.includes(c) && !learner.stoppedChannels.includes(c));
+}
+
+export type LearnerChannels = {
+  channels: readonly string[];
+  stoppedChannels: readonly string[];
+  deniedChannels?: readonly string[] | null;
+};
+
+/**
+ * The channels DesGro may use for this person now. `own`: the lead is the one
+ * DESMA LEARN made for the learner (or there is no lead). See the top of this
+ * file for why a matched lead differs.
+ */
+export function usableChannels(learner: LearnerChannels, own: boolean): Channel[] {
+  const allowed = allowedChannels(learner);
+  if (own) return allowed;
+  if (learner.channels.length === 0) return [];
+  const denied = learner.deniedChannels ?? [];
+  return CHANNELS.filter((c) => allowed.includes(c) || (!denied.includes(c) && !learner.stoppedChannels.includes(c)));
+}
+
+/**
+ * The withdrawn channels after DESMA LEARN reports `reported` as consented:
+ * whatever was denied before, was consented before and is no longer, or is
+ * named as withdrawn now — less anything consented now (given again).
+ */
+export function nextDenied(input: {
+  denied: readonly string[];
+  previous: readonly string[];
+  reported: readonly Channel[];
+  withdrawn?: readonly Channel[];
+}): Channel[] {
+  return CHANNELS.filter(
+    (c) => !input.reported.includes(c) && (input.denied.includes(c) || input.previous.includes(c) || !!input.withdrawn?.includes(c)),
+  );
+}
+
+/**
+ * When the learner last gave this channel (a grant listing it, or a change
+ * that changed it), from the consent log; null when the log does not say.
+ */
+export function channelGrantedAt(consent: ConsentRecord | null, channel: Channel): Date | null {
+  if (!consent) return null;
+  for (let i = consent.log.length - 1; i >= 0; i--) {
+    const row = consent.log[i];
+    if (row.action === "withdrawn" || !row.channels.includes(channel)) continue;
+    if (row.action === "granted" || row.changed.includes(channel)) return new Date(row.at);
+  }
+  return null;
 }
 
 /**
@@ -42,16 +103,16 @@ const STAMPED: StampChannel[] = ["whatsapp", "email"];
 export type LeadStamps = { whatsappOptedOutAt: Date | null; emailOptedOutAt: Date | null };
 
 /**
- * The writes that make the lead's stamps match the allowed channels.
+ * The writes that make the lead's stamps match the usable channels (usableChannels).
  *
- *   - Not allowed, no stamp: stamp it now, and own it.
- *   - Not allowed, already stamped: leave it (whoever set it, it already says "do not").
- *   - Allowed, stamped by this hand-off: lift it.
- *   - Allowed, stamped by someone else (the candidate's own STOP on an older
+ *   - Not usable, no stamp: stamp it now, and own it.
+ *   - Not usable, already stamped: leave it (whoever set it, it already says "do not").
+ *   - Usable, stamped by this hand-off: lift it.
+ *   - Usable, stamped by someone else (the candidate's own STOP on an older
  *     lead this learner was matched to): leave it. A grant in DESMA LEARN is
  *     not ours to turn into a lifted opt-out given elsewhere.
  */
-export function planStamps(input: { allowed: readonly Channel[]; held: readonly string[]; lead: LeadStamps; now: Date }): {
+export function planStamps(input: { usable: readonly Channel[]; held: readonly string[]; lead: LeadStamps; now: Date }): {
   data: Partial<LeadStamps>;
   held: Channel[];
 } {
@@ -60,14 +121,14 @@ export function planStamps(input: { allowed: readonly Channel[]; held: readonly 
   for (const c of STAMPED) {
     const field = STAMP_FIELD[c];
     const stamped = input.lead[field] !== null;
-    const allowed = input.allowed.includes(c);
-    if (!allowed && !stamped) {
+    const usable = input.usable.includes(c);
+    if (!usable && !stamped) {
       data[field] = input.now;
       held.add(c);
-    } else if (allowed && stamped && held.has(c)) {
+    } else if (usable && stamped && held.has(c)) {
       data[field] = null;
       held.delete(c);
-    } else if (allowed && !stamped) {
+    } else if (usable && !stamped) {
       held.delete(c);
     }
   }

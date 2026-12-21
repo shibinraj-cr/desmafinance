@@ -3406,6 +3406,18 @@ model DesmaLearnLearner {
   /// hand-off set or took over, and so may lift on a fresh grant. A stamp it
   /// did not set (the candidate's own STOP on an older lead) is never lifted.
   heldChannels     String[]  @default([])
+  /// Channels the learner withdrew (in DESMA LEARN, or through a DesGro stop
+  /// DESMA LEARN confirmed) and has not given again. On a lead the learner was
+  /// matched to, only these are held back: a channel merely not ticked in
+  /// DESMA LEARN leaves the person's existing relationship alone.
+  deniedChannels   String[]  @default([])
+  /// The learner's name and contact details as DESMA LEARN last sent them (the
+  /// consented number for WhatsApp and call, and the address). Kept so the lead
+  /// page can show them, and so the guards know the learner's number even when
+  /// it is not (or no longer) the lead's own.
+  name             String?
+  phoneE164        String?
+  email            String?
   purposes         String[]  @default([])
   /// "adult" (18 or over) or "parent-consent" (under 18, a verified parent's consent).
   ageBasis         String?
@@ -3432,6 +3444,8 @@ model DesmaLearnLearner {
   updatedAt        DateTime  @updatedAt
 
   withdrawals DesmaLearnWithdrawal[]
+
+  @@index([phoneE164])
 }
 
 /// Every event DESMA LEARN sent, once per Idempotency-Key, and what DesGro did

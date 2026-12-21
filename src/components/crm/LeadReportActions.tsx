@@ -13,6 +13,8 @@ import { createPortal } from "react-dom";
 import { contactHint, type ContactHalves } from "@/lib/crm-contact";
 import { HANDOVER_REJECT_REASONS, handoverChannel } from "@/lib/crm-handover";
 import { Chip, HandoverStatusChip, istDayTime, istTime, tableTd, tableTh } from "./LeadReportParts";
+import { CallRuleHint, NotAgreed, mayUse } from "./DesmaLearnContact";
+import type { Channel } from "@/lib/desma-learn/events";
 
 const btn =
   "inline-flex h-9 items-center gap-xs rounded-lg border border-outline-variant px-md text-label-sm font-semibold text-on-surface hover:bg-surface-container-low disabled:opacity-50";
@@ -105,6 +107,8 @@ export type QueueRow = {
   dueAt: string;
   status: "pending" | "missed";
   halves: ContactHalves;
+  /** A DESMA LEARN learner's usable channels, else null (crm-lead-report-data.ts, QueueItem). */
+  desmaLearn: Channel[] | null;
 };
 
 function NoteModal({ leadId, name, onClose }: { leadId: string; name: string; onClose: () => void }) {
@@ -189,16 +193,26 @@ export function ContactQueue({ rows, readOnly }: { rows: QueueRow[]; readOnly: b
                 {hint && <span className="font-semibold text-blue-800">{hint}</span>}
               </div>
               {!readOnly && (
-                <div className="mt-sm flex flex-wrap gap-sm">
-                  {r.phone && !noteFirst && (
-                    <a href={`tel:${r.phone}`} className={btnPrimary}>
-                      <Icon name="call" /> Call
-                    </a>
+                <div className="mt-sm flex flex-wrap items-center gap-sm">
+                  {r.desmaLearn && !mayUse(r.desmaLearn, "call") ? (
+                    <NotAgreed channel="call" allowed={r.desmaLearn} />
+                  ) : (
+                    r.phone &&
+                    !noteFirst && (
+                      <span className="inline-flex items-center gap-xs">
+                        <a href={`tel:${r.phone}`} className={btnPrimary}>
+                          <Icon name="call" /> Call
+                        </a>
+                        {r.desmaLearn && <CallRuleHint />}
+                      </span>
+                    )
                   )}
                   <button type="button" className={noteFirst ? btnPrimary : btn} onClick={() => setNoteFor(r)}>
                     <Icon name="edit_note" /> Add note
                   </button>
-                  {r.phone && (
+                  {r.desmaLearn && !mayUse(r.desmaLearn, "whatsapp") ? (
+                    <NotAgreed channel="whatsapp" allowed={r.desmaLearn} />
+                  ) : r.phone && (
                     <button
                       type="button"
                       className={btn}

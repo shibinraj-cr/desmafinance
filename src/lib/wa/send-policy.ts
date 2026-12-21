@@ -26,6 +26,7 @@
  */
 import { prisma } from "../prisma";
 import { logger } from "../logger";
+import { MARKETING_PURPOSE } from "../desma-learn/events";
 
 export type SendPurpose = "marketing" | "service";
 export type SendSource = "broadcast" | "drip" | "reminder" | "intro" | "checkin";
@@ -126,6 +127,23 @@ export async function isPhoneOptedOut(phoneE164: string): Promise<boolean> {
 }
 
 /**
+ * Is this the number of a DESMA LEARN learner who agreed only to a counsellor
+ * call? Their consent names its purpose ("counsellor-call"), and marketing is
+ * not it (India's DPDP Act: consent is for a stated purpose). The learner's own
+ * number, or either number of the lead they are linked to — a lead of their
+ * own or an existing one they were matched to.
+ */
+export async function isMarketingBarred(phoneE164: string): Promise<boolean> {
+  const n = await prisma.desmaLearnLearner.count({
+    where: {
+      NOT: { purposes: { has: MARKETING_PURPOSE } },
+      OR: [{ phoneE164 }, { lead: { is: { OR: [{ phoneE164 }, { altPhoneE164: phoneE164 }] } } }],
+    },
+  });
+  return n > 0;
+}
+
+/**
  * May this automated message go to this phone now?
  *
  * `quietHours: false` is for a message the candidate is waiting for at that
@@ -139,6 +157,9 @@ export async function checkAutomatedSend(input: {
 }): Promise<PolicyVerdict> {
   const now = input.now ?? new Date();
   if (await isPhoneOptedOut(input.phoneE164)) return { ok: false, reason: "opted_out" };
+  // No marketing to a DESMA LEARN learner (see isMarketingBarred): read as an
+  // opt-out from marketing, so a broadcast skips them and a drip stops.
+  if (input.purpose === "marketing" && (await isMarketingBarred(input.phoneE164))) return { ok: false, reason: "opted_out" };
 
   if (input.quietHours !== false) {
     const quiet = quietHoursNotBefore(now, input.phoneE164, input.purpose);

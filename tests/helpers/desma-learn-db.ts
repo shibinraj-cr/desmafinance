@@ -1,9 +1,10 @@
 /**
  * An in-memory stand-in for the Prisma client, just enough for the DESMA LEARN
- * hand-off and the senders it guards: where-filters (equality, in, not,
- * lt/lte/gte, OR, a relation filter with `is`, `mode: "insensitive"`), orderBy,
- * select/include of the relations used, increment, unique constraints, and an
- * interactive $transaction (run directly: these tests are single-threaded).
+ * hand-off and the senders it guards: where-filters (equality, in, not, has,
+ * lt/lte/gte, OR, AND, NOT, a relation filter with `is`, `mode: "insensitive"`), orderBy,
+ * select/include of the relations used, increment, unique constraints, upsert,
+ * groupBy with _max, and an interactive $transaction (run directly: these tests
+ * are single-threaded).
  *
  * Not a general Prisma emulator. Every table is reachable by name; a table
  * nobody seeded is simply empty (so `appSetting.findUnique` answers null).
@@ -22,6 +23,8 @@ const UNIQUES: Record<string, string[][]> = {
   desmaLearnWithdrawal: [["idempotencyKey"]],
   crmWebhookDelivery: [["dedupeKey"]],
   leadPulseSource: [["code"]],
+  waConversation: [["phoneE164"]],
+  waMessage: [["providerMessageId"]],
 };
 
 // relation → [model, local key, foreign key, many]
@@ -30,8 +33,12 @@ const RELATIONS: Record<string, Record<string, [string, string, string, boolean]
     lead: ["lead", "leadId", "id", false],
     withdrawals: ["desmaLearnWithdrawal", "id", "learnerId", true],
   },
-  lead: { desmaLearn: ["desmaLearnLearner", "id", "leadId", false] },
+  lead: {
+    desmaLearn: ["desmaLearnLearner", "id", "leadId", false],
+    status: ["crmLeadStatus", "statusId", "id", false],
+  },
   desmaLearnWithdrawal: { learner: ["desmaLearnLearner", "learnerId", "id", false] },
+  waMessage: { conversation: ["waConversation", "conversationId", "id", false] },
 };
 
 const DEFAULTS: Record<string, () => Record<string, unknown>> = {
@@ -55,6 +62,10 @@ const DEFAULTS: Record<string, () => Record<string, unknown>> = {
     channels: [],
     stoppedChannels: [],
     heldChannels: [],
+    deniedChannels: [],
+    name: null,
+    phoneE164: null,
+    email: null,
     purposes: [],
     ageBasis: null,
     parentVerifier: null,
@@ -70,6 +81,24 @@ const DEFAULTS: Record<string, () => Record<string, unknown>> = {
     yearOfStudy: null,
     requestedFrom: null,
     refusedAt: null,
+  }),
+  crmWebhookDelivery: () => ({
+    status: "pending",
+    attempts: 0,
+    maxAttempts: 3,
+    nextAttemptAt: null,
+    lastAttemptAt: null,
+    deliveredAt: null,
+    responseBody: null,
+  }),
+  waConversation: () => ({
+    leadId: null,
+    assignedToId: null,
+    status: "open",
+    unreadCount: 0,
+    lastMessageAt: null,
+    lastInboundAt: null,
+    sessionExpiresAt: null,
   }),
   desmaLearnWithdrawal: () => ({
     status: "pending",
@@ -126,6 +155,11 @@ export function createDesmaLearnDb() {
       }
       if (k === "AND") {
         if (!(cond as Where[]).every((w) => matches(model, row, w))) return false;
+        continue;
+      }
+      if (k === "NOT") {
+        const list = Array.isArray(cond) ? (cond as Where[]) : [cond as Where];
+        if (list.some((w) => matches(model, row, w))) return false;
         continue;
       }
       const rel = RELATIONS[model]?.[k];
@@ -274,6 +308,29 @@ export function createDesmaLearnDb() {
         const rows = t(name).filter((x) => matches(name, x, a.where));
         rows.forEach((r) => applyData(r, a.data));
         return { count: rows.length };
+      },
+      upsert: async (a: { where: Where; create: Record<string, unknown>; update: Record<string, unknown>; select?: Where; include?: Where }) => {
+        const r = t(name).find((x) => matches(name, x, a.where));
+        if (r) return api.update({ where: { id: r.id }, data: a.update, select: a.select });
+        return api.create({ data: a.create, select: a.select });
+      },
+      groupBy: async (a: { by: string[]; where?: Where; _max?: Record<string, boolean> }) => {
+        const groups = new Map<string, Row[]>();
+        for (const r of t(name).filter((x) => matches(name, x, a.where))) {
+          const key = JSON.stringify(a.by.map((k) => r[k]));
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key)!.push(r);
+        }
+        return [...groups.values()].map((rs) => {
+          const out: Record<string, unknown> = {};
+          for (const k of a.by) out[k] = rs[0][k];
+          if (a._max) {
+            out._max = Object.fromEntries(
+              Object.keys(a._max).map((k) => [k, rs.reduce<unknown>((m, r) => (m === null || cmp(r[k], m) > 0 ? r[k] : m), null)]),
+            );
+          }
+          return out;
+        });
       },
       deleteMany: async (a: { where?: Where } = {}) => {
         const keep = t(name).filter((x) => !matches(name, x, a.where));

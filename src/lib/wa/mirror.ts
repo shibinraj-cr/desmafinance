@@ -392,9 +392,6 @@ export async function ingestInboundMessage(
     // Consent is the one thing worth a redundant write.
     if (isOptOutMessage(msg.body)) {
       await optOutByPhone(phoneE164, msg.body ?? "", msg.occurredAt ?? new Date());
-      // A DESMA LEARN learner's STOP also withdraws their WhatsApp consent, and
-      // DESMA LEARN is told (src/lib/desma-learn/stop.ts). Never throws.
-      await recordWhatsAppStop(phoneE164, msg.occurredAt ?? new Date());
     }
 
     // A redelivery must be a true no-op, and "don't insert the message" is not
@@ -415,6 +412,16 @@ export async function ingestInboundMessage(
           leadId: seen.conversation.leadId,
         };
       }
+    }
+
+    // A DESMA LEARN learner's STOP also withdraws their WhatsApp consent, and
+    // DESMA LEARN is told (src/lib/desma-learn/stop.ts). After the replay guard,
+    // so an old STOP redelivered after the learner said yes to WhatsApp again
+    // cannot withdraw that fresh consent; before the message is stored, so a
+    // failure here (it throws) leaves nothing stored, the webhook answers an
+    // error and Meta's redelivery tries the stop again.
+    if (isOptOutMessage(msg.body)) {
+      await recordWhatsAppStop(phoneE164, msg.occurredAt ?? new Date());
     }
 
     // A provider that echoes our own lead_id is more reliable than a phone

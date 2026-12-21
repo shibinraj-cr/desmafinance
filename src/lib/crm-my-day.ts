@@ -19,6 +19,8 @@ import { prisma } from "./prisma";
 import { uncontactedLeadsFor } from "./crm-uncontacted-leads";
 import { qualityRemindersFor } from "./crm-lead-quality-data";
 import { startOfLocalDay, startOfNextLocalDay } from "./crm-team";
+import { desmaLearnRules } from "./desma-learn/guards";
+import type { Channel } from "./desma-learn/events";
 
 const LIST_LIMIT = 50;
 const HOUR_MS = 3_600_000;
@@ -41,9 +43,19 @@ export type MyDayTask = {
   subject: string;
   dueAt: string;
   overdue: boolean;
+  /** A DESMA LEARN learner: the only channels that may be used (no Call unless "call" is here). Null otherwise. */
+  desmaLearn: Channel[] | null;
 };
 
-export type MyDayLead = { leadId: string; candidateName: string; phone: string | null; since: string; detail: string | null };
+export type MyDayLead = {
+  leadId: string;
+  candidateName: string;
+  phone: string | null;
+  since: string;
+  detail: string | null;
+  /** As MyDayTask.desmaLearn. */
+  desmaLearn: Channel[] | null;
+};
 
 export type MyDay = {
   waiting: MyDayWaiting[];
@@ -114,13 +126,15 @@ export async function getMyDay(userId: string, now: Date = new Date()): Promise<
         id: true,
         subject: true,
         dueAt: true,
-        lead: { select: { id: true, candidateName: true, phone: true } },
+        lead: { select: { id: true, candidateName: true, phone: true, phoneE164: true } },
       },
     }),
     prisma.crmTask.count({ where: { ...taskWhere, dueAt: { lt: today } } }),
     prisma.crmTask.count({ where: { ...taskWhere, dueAt: { gte: today, lt: tomorrow } } }),
     qualityRemindersFor(userId),
   ]);
+  // Every Call button here must respect what a DESMA LEARN learner agreed to.
+  const taskRules = taskRows.length ? await desmaLearnRules(taskRows.map((t) => t.lead)) : {};
 
   return {
     waiting: waitingRows.map((c) => ({
@@ -138,6 +152,7 @@ export async function getMyDay(userId: string, now: Date = new Date()): Promise<
       phone: l.phone,
       since: l.assignedAt,
       detail: l.source,
+      desmaLearn: l.desmaLearn,
     })),
     uncontactedTotal: uncontacted.total,
     tasks: taskRows.map((t) => ({
@@ -148,6 +163,7 @@ export async function getMyDay(userId: string, now: Date = new Date()): Promise<
       subject: t.subject,
       dueAt: t.dueAt!.toISOString(),
       overdue: t.dueAt!.getTime() < today.getTime(),
+      desmaLearn: taskRules[t.lead.id] ?? null,
     })),
     tasksOverdue,
     tasksToday,
@@ -157,6 +173,7 @@ export async function getMyDay(userId: string, now: Date = new Date()): Promise<
       phone: null,
       since: l.dueAt,
       detail: [l.source, l.campaign].filter(Boolean).join(" · ") || null,
+      desmaLearn: null,
     })),
     qualityTotal: quality.total,
   };

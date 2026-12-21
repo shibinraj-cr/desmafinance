@@ -2,7 +2,8 @@
  * The signature between DESMA LEARN and DesGro (CRM-HANDOFF.md, "Transport").
  *
  * The three VECTOR_* values were computed with DESMA LEARN's own signing code
- * (apps/web/src/server/crm/signing.ts, `signCrmRequest`) on these exact inputs,
+ * (apps/web/src/server/crm/signing.ts, `signatureFor`, which `signedHeaders`
+ * uses for every call it signs) on these exact inputs,
  * and DESMA LEARN's own verifier accepted the first. Matching them byte for
  * byte is what proves the two sides agree; everything else here is behaviour.
  * The secret is a made-up test value.

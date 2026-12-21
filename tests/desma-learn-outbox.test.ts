@@ -234,6 +234,41 @@ describe("retries and backoff", () => {
   });
 });
 
+describe("time in a slow run", () => {
+  it("signs each try with the time it is sent, not the time the run started", async () => {
+    const a = await queue(["whatsapp"]);
+    const b = await queue(["email"]);
+    // A run that starts at T0 whose first call takes four minutes.
+    let clockAt = T0.getTime();
+    const clock = () => new Date(clockAt);
+    const calls: number[] = [];
+    const impl = vi.fn(async (_url: string, init: RequestInit) => {
+      calls.push(Number(header(init, "x-desma-timestamp")));
+      clockAt += 4 * MIN;
+      return new Response("{}", { status: 503 });
+    });
+    const summary = await sendDueWithdrawals({ now: T0, clock, target, fetchImpl: impl });
+    expect(summary).toMatchObject({ retrying: 2 });
+    // The second row was signed when it went out, four minutes into the run:
+    // still inside DESMA LEARN's 300-second window.
+    expect(calls).toEqual([Math.floor(T0.getTime() / 1000), Math.floor(T0.getTime() / 1000) + 240]);
+    // Its claim and its backoff run from the moment of its own try.
+    expect(row(b.id).lastAttemptAt).toEqual(new Date(T0.getTime() + 4 * MIN));
+    expect(row(b.id).nextAttemptAt).toEqual(new Date(T0.getTime() + 8 * MIN + retryDelayMs(1)));
+    expect(row(a.id).nextAttemptAt).toEqual(new Date(T0.getTime() + 4 * MIN + retryDelayMs(1)));
+  });
+
+  it("a row that falls due during the run waits for the next one", async () => {
+    const a = await queue(["whatsapp"]);
+    const late = await queue(["email"], new Date(T0.getTime() + MIN));
+    const app = fakeApp([200]);
+    const summary = await sendDueWithdrawals({ now: T0, clock: () => new Date(T0.getTime() + 2 * MIN), target, fetchImpl: app.impl });
+    expect(summary).toMatchObject({ sent: 1 });
+    expect(row(a.id).status).toBe("sent");
+    expect(row(late.id).status).toBe("pending");
+  });
+});
+
 describe("the cron", () => {
   it("fails closed without CRON_SECRET and refuses a wrong one", async () => {
     expect((await cron(new Request("http://localhost/api/cron/desma-learn"))).status).toBe(503);

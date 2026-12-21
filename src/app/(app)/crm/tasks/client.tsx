@@ -13,6 +13,7 @@ import { TaskEditDialog, type TaskEditPayload } from "@/components/crm/TaskEditD
 import { reminderStatusLabel, type TaskReminderChannel } from "@/lib/crm-task-reminders";
 import { LeadQualityDialog, qualityDraftFrom } from "@/components/crm/LeadQualityPicker";
 import { QUALITY_GATE_MESSAGE, QUALITY_REQUIRED_CODE, type QualityReasonOpt } from "@/lib/crm-lead-quality";
+import { CallRuleHint, NotAgreed, mayUse, type DesmaLearnContactRules } from "@/components/crm/DesmaLearnContact";
 
 export type BdeOpt = { userId: string; displayName: string; username: string; role: string };
 export type TasksAccess = {
@@ -123,6 +124,7 @@ export function TasksBoard({
   access,
   reminders,
   qualityReasons,
+  contactRules = {},
 }: {
   tasks: CrmTaskListRow[];
   total: number;
@@ -134,6 +136,8 @@ export function TasksBoard({
   reminders: { enabled: boolean; defaultChannels: TaskReminderChannel[]; consultantIds: string[] };
   /** Active Poor / Junk reasons, for rating a lead whose rating blocks a completion. */
   qualityReasons: QualityReasonOpt[];
+  /** DESMA LEARN leads on this page: the only channels that may be used (guards.ts, desmaLearnRules). */
+  contactRules?: DesmaLearnContactRules;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -606,13 +610,20 @@ export function TasksBoard({
                         <Link href={`/crm/leads/${t.lead.id}`} className="text-on-surface hover:text-primary hover:underline">
                           {t.lead.candidateName}
                         </Link>
-                        {t.lead.phone ? (
-                          <a
-                            href={`tel:${t.lead.phone}`}
-                            className="block font-normal font-mono tabular-nums text-label-sm text-on-surface-variant hover:text-primary"
-                          >
-                            {t.lead.phone}
-                          </a>
+                        {contactRules[t.lead.id] && !mayUse(contactRules[t.lead.id], "call") ? (
+                          <span className="block font-normal">
+                            <NotAgreed channel="call" allowed={contactRules[t.lead.id]} />
+                          </span>
+                        ) : t.lead.phone ? (
+                          <span className="flex items-center gap-xs font-normal">
+                            <a
+                              href={`tel:${t.lead.phone}`}
+                              className="font-mono tabular-nums text-label-sm text-on-surface-variant hover:text-primary"
+                            >
+                              {t.lead.phone}
+                            </a>
+                            {contactRules[t.lead.id] && <CallRuleHint />}
+                          </span>
                         ) : (
                           <span className="block font-normal text-label-sm text-on-surface-variant/50">—</span>
                         )}

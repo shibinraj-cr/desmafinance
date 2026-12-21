@@ -141,7 +141,7 @@ export const CRM_GUIDE_CHANGES: GuideChange[] = [
     section: "lead-page",
     title: "Leads from DESMA LEARN",
     detail:
-      "A learner who asks for a counsellor call in the DESMA LEARN app becomes a lead with source **DESMA LEARN** (or a re-inquiry on their existing lead). The **DESMA LEARN** card shows the only channels you may use (**Agreed**), when they agreed, and how many questions they have answered per area — coverage, not a score. The other buttons are switched off. Call only from DESMA's 140-series or 1600-series number, never your own mobile. If they ask you to stop, click **Stop contact**.",
+      "A learner who asks for a counsellor call in the DESMA LEARN app becomes a lead with source **DESMA LEARN** (or a re-inquiry on their existing lead). The **DESMA LEARN** card shows the channels you may use (**Agreed**), when they agreed, and how many questions they have answered per area — coverage, not a score. On the lead page, the leads list, My Day, Tasks and the new-lead pop-up, the Email and WhatsApp links for a channel they did not agree to are switched off, and there is no number to call; **Call** still opens so you can log a call they made to you. Call only from DESMA's 140-series or 1600-series number (marked **140/1600 only**), never your own mobile. If they ask you to stop, click **Stop contact**.",
   },
   {
     date: "2026-12-09",
@@ -885,7 +885,7 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
           kind: "warn",
           items: [
             "On a lead that isn't yours, everything is read-only.",
-            "A DESMA LEARN lead may be contacted only by the channels marked **Agreed**. Call only from DESMA's 140-series or 1600-series number, never your own mobile. When the learner asks you to stop, click **Stop contact** at once.",
+            "A DESMA LEARN lead may be contacted only by the channels marked **Agreed** (on a lead that was already in the CRM, also by those marked **Not ticked (usual rules)**). Call only from DESMA's 140-series or 1600-series number, never your own mobile. When the learner asks you to stop, click **Stop contact** at once.",
           ],
         },
       ],

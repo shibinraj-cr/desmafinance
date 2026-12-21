@@ -8,7 +8,8 @@ import { emailKeyOf } from "./crm";
  * CRM keeps several leads per person by design).
  *
  * Today only the DESMA LEARN hand-off sets the stamp (src/lib/desma-learn/):
- * a learner who did not tick email, or withdrew it. Every sender that emails a
+ * on the lead it made for a learner who did not tick email, or on any linked
+ * lead once the learner withdrew email. Every sender that emails a
  * lead asks here first: bulk email, the lead page's Email, task-reminder email
  * and agreement invites.
  */
@@ -32,4 +33,6 @@ export async function isEmailOptedOut(email: string | null | undefined): Promise
   return (await optedOutEmailKeys([email])).has(key);
 }
 
-export const EMAIL_OPTED_OUT_MESSAGE = "This person asked not to be emailed. Contact them only by a channel they agreed to.";
+/** Said wherever an email is refused. Only DESMA LEARN sets the stamp today, so it says so. */
+export const EMAIL_OPTED_OUT_MESSAGE =
+  "Not emailed: this address belongs to a DESMA LEARN learner who has not agreed to email, or withdrew it. Contact them only by a channel they agreed to.";

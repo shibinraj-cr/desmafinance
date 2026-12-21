@@ -15,6 +15,7 @@ import {
 } from "@/lib/crm-leads";
 import { getTaskReminderConfig } from "@/lib/crm-task-reminders-engine";
 import { activeQualityReasons } from "@/lib/crm-lead-quality-data";
+import { desmaLearnRules } from "@/lib/desma-learn/guards";
 import { TasksBoard } from "./client";
 
 export const dynamic = "force-dynamic";
@@ -103,7 +104,12 @@ export default async function TasksPage({ searchParams }: { searchParams: SP }) 
   // Completing a lead's last open task forces the next-step dialog, which arms a
   // reminder on the follow-up it books. The board has to know the defaults so
   // that dialog can say so rather than doing it behind the consultant.
-  const [reminderConfig, qualityReasons] = await Promise.all([getTaskReminderConfig(), activeQualityReasons()]);
+  const [reminderConfig, qualityReasons, contactRules] = await Promise.all([
+    getTaskReminderConfig(),
+    activeQualityReasons(),
+    // DESMA LEARN learners on this page: a call link only if they agreed to calls.
+    desmaLearnRules(rows.map((r) => r.lead)),
+  ]);
 
   return (
     <>
@@ -123,6 +129,7 @@ export default async function TasksPage({ searchParams }: { searchParams: SP }) 
             consultantIds: reminderConfig.consultantIds,
           }}
           qualityReasons={qualityReasons}
+          contactRules={contactRules}
         />
       </div>
     </>

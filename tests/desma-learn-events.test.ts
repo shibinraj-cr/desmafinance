@@ -4,8 +4,8 @@
  * withdrawal of everything — the safe side).
  */
 import { describe, expect, it } from "vitest";
-import { ageRule, channelList, parseEvent, readContact } from "@/lib/desma-learn/events";
-import { allowedChannels, planStamps, stopsStillPending } from "@/lib/desma-learn/consent";
+import { ageRule, channelList, parseEvent, readConsent, readContact, usableReported } from "@/lib/desma-learn/events";
+import { allowedChannels, channelGrantedAt, nextDenied, planStamps, stopsStillPending, usableChannels } from "@/lib/desma-learn/consent";
 import { EMAIL, LEARNER, PHONE, consentChanged, consentRecord, consentWithdrawn, leadRequested, type TestEvent } from "./helpers/desma-learn-events";
 
 const read = (ev: TestEvent, eventHeader: string | null = ev.type) => parseEvent(ev, { idempotencyKey: ev.idempotencyKey, eventHeader });
@@ -106,20 +106,55 @@ describe("the channels DesGro may use", () => {
 
   it("stamps an opt-out for each channel not allowed, and lifts only the ones it stamped", () => {
     const none = { whatsappOptedOutAt: null, emailOptedOutAt: null };
-    expect(planStamps({ allowed: ["call"], held: [], lead: none, now: NOW })).toEqual({
+    expect(planStamps({ usable: ["call"], held: [], lead: none, now: NOW })).toEqual({
       data: { whatsappOptedOutAt: NOW, emailOptedOutAt: NOW },
       held: ["whatsapp", "email"],
     });
     // Ours: lifted when the channel is granted again.
-    expect(planStamps({ allowed: ["whatsapp"], held: ["whatsapp"], lead: { whatsappOptedOutAt: EARLIER, emailOptedOutAt: null }, now: NOW })).toEqual({
+    expect(planStamps({ usable: ["whatsapp"], held: ["whatsapp"], lead: { whatsappOptedOutAt: EARLIER, emailOptedOutAt: null }, now: NOW })).toEqual({
       data: { whatsappOptedOutAt: null, emailOptedOutAt: NOW },
       held: ["email"],
     });
     // Not ours (the candidate's own STOP): left alone, even though the app allows WhatsApp.
-    expect(planStamps({ allowed: ["whatsapp", "email"], held: [], lead: { whatsappOptedOutAt: EARLIER, emailOptedOutAt: null }, now: NOW })).toEqual({
+    expect(planStamps({ usable: ["whatsapp", "email"], held: [], lead: { whatsappOptedOutAt: EARLIER, emailOptedOutAt: null }, now: NOW })).toEqual({
       data: {},
       held: [],
     });
+  });
+
+  it("reports a consented channel only when the event carries its contact detail", () => {
+    expect(usableReported(["whatsapp", "call", "email"], { whatsapp: PHONE })).toEqual(["whatsapp"]);
+    expect(usableReported(["email"], { whatsapp: PHONE })).toEqual([]);
+    // DESMA LEARN scrubbed the address but its record still lists email.
+    const r = read(leadRequested({ channels: ["whatsapp", "email"], contact: { whatsapp: PHONE } }));
+    expect(r.ok && r.event.data.type === "lead.requested" && r.event.data.channels).toEqual(["whatsapp"]);
+    // The record itself is kept as sent.
+    expect(r.ok && r.event.data.type === "lead.requested" && r.event.data.consent.channels).toEqual(["whatsapp", "email"]);
+  });
+
+  it("on the learner's own lead, only what they ticked; on a lead they were matched to, all but what they withdrew", () => {
+    const callOnly = { channels: ["call"], stoppedChannels: [], deniedChannels: [] };
+    expect(usableChannels(callOnly, true)).toEqual(["call"]);
+    expect(usableChannels(callOnly, false)).toEqual(["whatsapp", "call", "email"]);
+    expect(usableChannels({ ...callOnly, deniedChannels: ["email"] }, false)).toEqual(["whatsapp", "call"]);
+    expect(usableChannels({ channels: ["call", "email"], stoppedChannels: ["email"], deniedChannels: [] }, false)).toEqual(["whatsapp", "call"]);
+    // Nothing left consented: nothing at all, on any lead.
+    expect(usableChannels({ channels: [], stoppedChannels: [], deniedChannels: [] }, false)).toEqual([]);
+  });
+
+  it("remembers a withdrawn channel until the learner gives it again", () => {
+    expect(nextDenied({ denied: [], previous: ["whatsapp", "email"], reported: ["email"], withdrawn: ["whatsapp"] })).toEqual(["whatsapp"]);
+    expect(nextDenied({ denied: ["whatsapp"], previous: ["email"], reported: ["email"] })).toEqual(["whatsapp"]);
+    expect(nextDenied({ denied: ["whatsapp"], previous: ["email"], reported: ["whatsapp", "email"] })).toEqual([]);
+    // Never ticked is not withdrawn.
+    expect(nextDenied({ denied: [], previous: [], reported: ["call"] })).toEqual([]);
+  });
+
+  it("finds when the learner last gave a channel, from the consent log", () => {
+    const consent = readConsent(consentRecord(["whatsapp", "email"]))!;
+    expect(channelGrantedAt(consent, "whatsapp")).toEqual(new Date("2026-12-21T09:30:00.000Z"));
+    expect(channelGrantedAt(consent, "call")).toBeNull();
+    expect(channelGrantedAt(null, "whatsapp")).toBeNull();
   });
 
   it("names channels the way the timeline does", () => {

@@ -26,9 +26,22 @@ export const EVENT_TYPES = ["lead.requested", "consent.changed", "consent.withdr
 export type EventType = (typeof EVENT_TYPES)[number];
 
 export const LEAD_SOURCE_LABEL = "DESMA LEARN";
+
+/**
+ * The consent purpose that would let DesGro send a learner marketing. DESMA
+ * LEARN asks only for "counsellor-call" today, so no learner has it: they are
+ * kept out of every marketing send (wa/send-policy.ts) until DESMA's legal
+ * review decides otherwise and the app asks for it.
+ */
+export const MARKETING_PURPOSE = "marketing";
 export const LEAD_SOURCE_CODE = "desma_learn";
 
 export const CHANNEL_LABEL: Record<Channel, string> = { whatsapp: "WhatsApp", call: "Phone call", email: "Email" };
+
+/** The lead this hand-off made for a learner carries this key; a lead it was matched to does not. */
+export function leadExternalKey(learnerId: string): string {
+  return `desma-learn:${learnerId}`;
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T/;
@@ -101,6 +114,11 @@ export type LeadRequestedData = {
   type: "lead.requested";
   name: string | null;
   contact: Contact;
+  /**
+   * The channels that may be used: those in consent.channels that still carry
+   * a contact detail (see usableReported). The record itself is kept as sent.
+   */
+  channels: Channel[];
   destination: string | null;
   yearOfStudy: string | null;
   track: string | null;
@@ -112,6 +130,8 @@ export type LeadRequestedData = {
 export type ConsentChangedData = {
   type: "consent.changed";
   contact: Contact;
+  /** As for lead.requested: the consented channels that still carry a contact detail. Empty when unreadable. */
+  channels: Channel[];
   changedChannels: Channel[];
   /** Null when the record could not be read: then every channel is stopped. */
   consent: ConsentRecord | null;
@@ -243,6 +263,18 @@ export function readContact(v: unknown, consented: readonly Channel[]): Contact 
   return out;
 }
 
+/**
+ * The consented channels that carry a usable contact detail. DESMA LEARN
+ * removes a withdrawn channel's detail from every event not yet sent, but
+ * leaves the event's consent.channels as they were when it was made
+ * (scrubWithdrawnContact). So a ticked channel with no detail was withdrawn
+ * after the event was made, and must not be used — even though WhatsApp and
+ * call share one number, and the call's number is still there.
+ */
+export function usableReported(consented: readonly Channel[], contact: Contact): Channel[] {
+  return CHANNELS.filter((c) => consented.includes(c) && !!contact[c]);
+}
+
 // ── The event ───────────────────────────────────────────────────────────────
 
 /**
@@ -319,13 +351,15 @@ export function parseEvent(body: unknown, headers: { idempotencyKey: string; eve
     // A change that leaves no channel, or whose channels cannot be read, stops
     // everything until a readable event arrives.
     const usable = consent && consent.channels.length > 0 ? consent : null;
+    const contact = usable ? readContact(data.contact, usable.channels) : {};
     return {
       ok: true,
       event: {
         envelope,
         data: {
           type: "consent.changed",
-          contact: usable ? readContact(data.contact, usable.channels) : {},
+          contact,
+          channels: usable ? usableReported(usable.channels, contact) : [],
           changedChannels: channelArray(data.changedChannels) ?? [],
           consent: usable,
         },
@@ -349,6 +383,7 @@ export function parseEvent(body: unknown, headers: { idempotencyKey: string; eve
         type: "lead.requested",
         name: str(data.name, 200),
         contact,
+        channels: usableReported(consent.channels, contact),
         destination: str(data.destination, 60),
         yearOfStudy: str(data.yearOfStudy, 40),
         track: str(data.track, 60),

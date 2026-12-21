@@ -111,21 +111,34 @@ function readResult(text: string): { duplicate: boolean; withdrawn: string[] } |
   }
 }
 
+/** A clock: the real one, or a test's. */
+export type Clock = () => Date;
+const realClock: Clock = () => new Date();
+/** Tests pin time by passing `now` alone; it then stands for the clock too. */
+const clockFrom = (opts: { now?: Date; clock?: Clock }): Clock => opts.clock ?? (opts.now ? () => opts.now! : realClock);
+
 /**
  * One try at one withdrawal. Claimed first with a conditional update, so the
  * inline try and a cron run can never both send it; the claim holds the row
  * for five minutes in case this instance dies mid-call.
+ *
+ * `dueBy` (default: now) only picks whether the row is due. The claim's lease,
+ * the signed timestamp and the backoff are read from the clock at the moment
+ * each happens, so a row tried late in a slow batch is never signed with the
+ * batch's start time (DESMA LEARN refuses a timestamp over 300 s old).
  */
 export async function attemptWithdrawal(
   id: string,
-  opts: { now?: Date; target?: WithdrawalTarget | null; fetchImpl?: FetchLike } = {},
+  opts: { now?: Date; dueBy?: Date; clock?: Clock; target?: WithdrawalTarget | null; fetchImpl?: FetchLike } = {},
 ): Promise<AttemptResult> {
   const target = opts.target === undefined ? withdrawalTarget() : opts.target;
   if (!target) return "off";
-  const now = opts.now ?? new Date();
+  const clock = clockFrom(opts);
+  const dueBy = opts.dueBy ?? opts.now ?? clock();
+  const claimedAt = clock();
   const claim = await prisma.desmaLearnWithdrawal.updateMany({
-    where: { id, status: "pending", nextAttemptAt: { lte: now } },
-    data: { attempts: { increment: 1 }, lastAttemptAt: now, nextAttemptAt: new Date(now.getTime() + LEASE_MS) },
+    where: { id, status: "pending", nextAttemptAt: { lte: dueBy } },
+    data: { attempts: { increment: 1 }, lastAttemptAt: claimedAt, nextAttemptAt: new Date(claimedAt.getTime() + LEASE_MS) },
   });
   if (claim.count !== 1) return "busy";
   const row = await prisma.desmaLearnWithdrawal.findUnique({
@@ -134,7 +147,8 @@ export async function attemptWithdrawal(
   });
   if (!row) return "busy";
 
-  const timestamp = unixSeconds(now);
+  // Signed just before the call goes out.
+  const timestamp = unixSeconds(clock());
   const fetchImpl: FetchLike = opts.fetchImpl ?? ((url, init) => fetch(url, init));
   let status: number | null = null;
   let error: string | null = null;
@@ -159,13 +173,14 @@ export async function attemptWithdrawal(
     error = e instanceof Error ? e.name || "Error" : "Error";
   }
 
+  const answeredAt = clock();
   if (status !== null && status >= 200 && status < 300) {
     const result = readResult(resultText);
     await prisma.desmaLearnWithdrawal.update({
       where: { id: row.id },
       data: {
         status: "sent",
-        sentAt: new Date(),
+        sentAt: answeredAt,
         lastError: null,
         result: result ? (result as unknown as Prisma.InputJsonValue) : undefined,
       },
@@ -177,7 +192,7 @@ export async function attemptWithdrawal(
   const lastError = status !== null ? `HTTP ${status}` : (error ?? "Error");
   await prisma.desmaLearnWithdrawal.update({
     where: { id: row.id },
-    data: { lastError, nextAttemptAt: new Date(now.getTime() + retryDelayMs(row.attempts)) },
+    data: { lastError, nextAttemptAt: new Date(answeredAt.getTime() + retryDelayMs(row.attempts)) },
   });
   logger.warn("desma_learn_withdrawal_failed", { withdrawalId: row.id, attempts: row.attempts, error: lastError });
   return "retry";
@@ -194,11 +209,16 @@ export type DrainSummary = {
   stuck: number;
 };
 
-/** Send every withdrawal that is due, oldest first. Never throws on one row's failure. */
+/**
+ * Send every withdrawal due at the start of the run, oldest first. Never
+ * throws on one row's failure. Each try reads the clock for itself (see
+ * attemptWithdrawal).
+ */
 export async function sendDueWithdrawals(
-  opts: { now?: Date; target?: WithdrawalTarget | null; fetchImpl?: FetchLike; limit?: number } = {},
+  opts: { now?: Date; clock?: Clock; target?: WithdrawalTarget | null; fetchImpl?: FetchLike; limit?: number } = {},
 ): Promise<DrainSummary> {
-  const now = opts.now ?? new Date();
+  const clock = clockFrom(opts);
+  const now = opts.now ?? clock();
   const target = opts.target === undefined ? withdrawalTarget() : opts.target;
   const summary: DrainSummary = { configured: !!target, sent: 0, retrying: 0, busy: 0, waiting: 0, stuck: 0 };
   if (target) {
@@ -210,7 +230,7 @@ export async function sendDueWithdrawals(
     });
     for (const { id } of due) {
       try {
-        const r = await attemptWithdrawal(id, { now, target, fetchImpl: opts.fetchImpl });
+        const r = await attemptWithdrawal(id, { dueBy: now, clock, target, fetchImpl: opts.fetchImpl });
         if (r === "sent") summary.sent++;
         else if (r === "retry") summary.retrying++;
         else summary.busy++;

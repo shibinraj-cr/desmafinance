@@ -19,6 +19,10 @@ CREATE TABLE "DesmaLearnLearner" (
     "channels" TEXT[],
     "stoppedChannels" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "heldChannels" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "deniedChannels" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "name" TEXT,
+    "phoneE164" TEXT,
+    "email" TEXT,
     "purposes" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "ageBasis" TEXT,
     "parentVerifier" TEXT,
@@ -82,6 +86,9 @@ CREATE TABLE "DesmaLearnWithdrawal" (
 CREATE UNIQUE INDEX "DesmaLearnLearner_leadId_key" ON "DesmaLearnLearner"("leadId");
 
 -- CreateIndex
+CREATE INDEX "DesmaLearnLearner_phoneE164_idx" ON "DesmaLearnLearner"("phoneE164");
+
+-- CreateIndex
 CREATE INDEX "DesmaLearnEvent_learnerId_sequence_idx" ON "DesmaLearnEvent"("learnerId", "sequence");
 
 -- CreateIndex
@@ -104,6 +111,7 @@ ALTER TABLE "DesmaLearnLearner" ADD CONSTRAINT "DesmaLearnLearner_leadId_fkey" F
 
 -- AddForeignKey
 ALTER TABLE "DesmaLearnWithdrawal" ADD CONSTRAINT "DesmaLearnWithdrawal_learnerId_fkey" FOREIGN KEY ("learnerId") REFERENCES "DesmaLearnLearner"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
 
 
 -- The "DESMA LEARN" lead source. Guarded on code AND label: if an admin already

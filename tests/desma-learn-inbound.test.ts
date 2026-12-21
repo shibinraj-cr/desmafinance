@@ -193,7 +193,11 @@ describe("lead.requested", () => {
     expect(leads()[0]).toMatchObject({ phoneE164: newPhone, candidateName: "Example Learner Two", whatsappOptedOutAt: null });
     expect(leads()[0].emailOptedOutAt).toBeInstanceOf(Date);
     expect(learner()!.channels).toEqual(["whatsapp"]);
-    expect(reinquiry.recordReInquiry).toHaveBeenCalledWith(expect.objectContaining({ leadId: leads()[0].id, source: "DESMA LEARN" }), {});
+    // A re-inquiry, never revived into Re-Marketing (that stage starts the marketing drip).
+    expect(reinquiry.recordReInquiry).toHaveBeenCalledWith(
+      expect.objectContaining({ leadId: leads()[0].id, source: "DESMA LEARN" }),
+      { reMarketingStatusId: null },
+    );
   });
 
   it("links a learner already in the CRM to their oldest lead (the normal dedupe), which keeps its source", async () => {
@@ -205,8 +209,49 @@ describe("lead.requested", () => {
     expect(learner()!.leadId).toBe(older.id);
     // Its source and name stay; the learner's address fills the blank.
     expect(leads()[0]).toMatchObject({ sourceId: "source-meta", candidateName: "Meta enquiry", email: EMAIL });
-    expect(reinquiry.recordReInquiry).toHaveBeenCalledWith(expect.objectContaining({ leadId: older.id, source: "DESMA LEARN" }), {});
+    // A Lost lead that matches is not revived into Re-Marketing: the learner agreed to a call, not to marketing.
+    expect(reinquiry.recordReInquiry).toHaveBeenCalledWith(
+      expect.objectContaining({ leadId: older.id, source: "DESMA LEARN" }),
+      { reMarketingStatusId: null },
+    );
     expect(rows(db, "crmNotification")).toHaveLength(0);
+    // The learner's own name and details are kept with them, for the card.
+    expect(learner()).toMatchObject({ name: NAME, phoneE164: PHONE, email: EMAIL });
+  });
+
+  it("on a matched lead, stamps no opt-out for a channel the learner merely did not tick, only for one they withdraw", async () => {
+    db.seed("lead", { candidateName: "Meta enquiry", phone: PHONE, phoneE164: PHONE, email: EMAIL, emailKey: EMAIL, sourceId: "source-meta", statusId: "stage-new" });
+    await deliver(leadRequested({ sequence: 1, channels: ["call"] }));
+    // The person's existing relationship stands: WhatsApp and email were never
+    // part of what they gave DESMA LEARN, so DESMA LEARN takes nothing away.
+    expect(leads()[0]).toMatchObject({ whatsappOptedOutAt: null, emailOptedOutAt: null });
+    expect(learner()).toMatchObject({ heldChannels: [], deniedChannels: [] });
+    expect(String(activities("CONSENT_CHANGED").at(-1)!.summary)).toContain("Linked to this existing lead");
+
+    // A withdrawal of what they did give is a "no" to that channel everywhere.
+    await deliver(consentChanged({ sequence: 2, channels: ["call", "email"], changed: ["email"] }));
+    await deliver(consentWithdrawn({ sequence: 3, withdrawn: ["email"], remaining: ["call"] }));
+    expect(learner()).toMatchObject({ deniedChannels: ["email"], heldChannels: ["email"] });
+    expect(leads()[0].emailOptedOutAt).toBeInstanceOf(Date);
+    expect(leads()[0].whatsappOptedOutAt).toBeNull();
+
+    // Withdrawing everything stops every channel, the lead's usual ones too.
+    await deliver(consentWithdrawn({ sequence: 4, withdrawn: ["call"], remaining: [] }));
+    expect(leads()[0].whatsappOptedOutAt).toBeInstanceOf(Date);
+    expect(learner()!.heldChannels).toEqual(["whatsapp", "email"]);
+  });
+
+  it("puts a changed DESMA LEARN number in a matched lead's second number when that held their previous one", async () => {
+    const consultantTyped = "+919000000009";
+    db.seed("lead", { candidateName: "Meta enquiry", phone: consultantTyped, phoneE164: consultantTyped, email: EMAIL, emailKey: EMAIL, statusId: "stage-new" });
+    await deliver(leadRequested({ sequence: 1, channels: ["whatsapp", "email"] }));
+    // Matched on the address: the learner's number fills the blank second number.
+    expect(leads()[0]).toMatchObject({ phoneE164: consultantTyped, altPhoneE164: PHONE });
+    const changed = "+919000000003";
+    await deliver(consentChanged({ sequence: 2, channels: ["whatsapp", "email"], contact: { whatsapp: changed, email: EMAIL }, changed: ["whatsapp"] }));
+    // The learner's previous number is replaced; the consultant's own is kept.
+    expect(leads()[0]).toMatchObject({ phoneE164: consultantTyped, altPhoneE164: changed });
+    expect(learner()!.phoneE164).toBe(changed);
   });
 
   it("does not link a second learner to a lead another learner already holds", async () => {
@@ -269,11 +314,34 @@ describe("ordering", () => {
     expect(leads()[0].whatsappOptedOutAt).toBeInstanceOf(Date);
   });
 
-  it("takes a change or withdrawal for an unknown learner and applies nothing — and its older lead, arriving late, is stale", async () => {
+  it("takes a withdrawal for an unknown learner and applies nothing — and its older lead, arriving late, is stale", async () => {
     const withdrawn = await deliver(consentWithdrawn({ sequence: 2, withdrawn: ["whatsapp"], remaining: [] }));
     expect(withdrawn).toEqual({ status: 200, body: { ok: true, duplicate: false, outcome: "unknown_learner" } });
-    expect((await deliver(consentChanged({ sequence: 3, channels: ["call"] }))).body.outcome).toBe("unknown_learner");
     // The lead the learner then withdrew from, retried late: never created.
+    expect((await deliver(leadRequested({ sequence: 1 }))).body.outcome).toBe("stale");
+    expect(leads()).toHaveLength(0);
+  });
+
+  it("a later change that could not be applied does not make the lead stale (a dead-lettered lead re-sent with --retry-dead)", async () => {
+    // The lead was dead-lettered; the learner then added email, and that change arrived first.
+    const change = await deliver(consentChanged({ sequence: 2, channels: ["whatsapp", "email"], changed: ["email"] }));
+    expect(change.body.outcome).toBe("unknown_learner");
+    // The lead, re-sent later, is applied: the change only added a channel.
+    const lead = await deliver(leadRequested({ sequence: 1, channels: ["whatsapp"] }));
+    expect(lead.body.outcome).toBe("applied");
+    expect(leads()).toHaveLength(1);
+    expect(learner()).toMatchObject({ channels: ["whatsapp"], lastSequence: 1 });
+    // The timeline says a later change was not applied; the next one brings it up to date.
+    expect(String(activities("CONSENT_CHANGED").at(-1)!.summary)).toContain("could not be applied");
+    expect((await deliver(consentChanged({ sequence: 3, channels: ["whatsapp", "email"], changed: ["email"] }))).body.outcome).toBe("applied");
+    expect(learner()!.channels).toEqual(["whatsapp", "email"]);
+    // A change older than one applied is still stale.
+    expect((await deliver(consentChanged({ sequence: 2, channels: ["whatsapp"] }))).body.outcome).toBe("stale");
+  });
+
+  it("a later refused event makes an older lead stale too", async () => {
+    const minor = consentRecord(["whatsapp"], { ageBasis: "parent-consent" });
+    expect((await deliver(leadRequested({ sequence: 2, channels: ["whatsapp"], consent: minor }))).body.outcome).toBe("refused_under_18");
     expect((await deliver(leadRequested({ sequence: 1 }))).body.outcome).toBe("stale");
     expect(leads()).toHaveLength(0);
   });
@@ -325,7 +393,29 @@ describe("consent.changed and consent.withdrawn", () => {
     db.seed("lead", { candidateName: "Meta enquiry", phone: PHONE, phoneE164: PHONE, statusId: "stage-new", whatsappOptedOutAt: stopped });
     await deliver(leadRequested({ sequence: 1, channels: ["whatsapp"] }));
     expect(leads()[0].whatsappOptedOutAt).toEqual(stopped);
-    expect(learner()!.heldChannels).toEqual(["email"]);
+    // Email was not ticked, but this lead was already in the CRM: not stamped.
+    expect(leads()[0].emailOptedOutAt).toBeNull();
+    expect(learner()!.heldChannels).toEqual([]);
+  });
+
+  it("refuses a change whose record says under 18 without a verified parent's consent, as it refuses a lead", async () => {
+    await deliver(leadRequested({ sequence: 1, channels: ["whatsapp", "email"] }));
+    const ev = consentChanged({ sequence: 2, channels: ["whatsapp", "email"] });
+    ev.data.consent = consentRecord(["whatsapp", "email"], { ageBasis: "parent-consent", parentConsent: null, action: "changed" });
+    expect((await deliver(ev)).body.outcome).toBe("refused_under_18");
+    expect(learner()).toMatchObject({ channels: [], lastSequence: 2 });
+    expect(learner()!.refusedAt).toBeInstanceOf(Date);
+    expect(leads()[0].whatsappOptedOutAt).toBeInstanceOf(Date);
+    expect(leads()[0].emailOptedOutAt).toBeInstanceOf(Date);
+    expect(String(activities("CONSENT_CHANGED").at(-1)!.summary)).toContain("under 18");
+  });
+
+  it("counts a channel as agreed only when the event also carries its contact detail", async () => {
+    await deliver(leadRequested({ sequence: 1, channels: ["whatsapp", "email"] }));
+    // DESMA LEARN scrubbed the address (a withdrawal elsewhere) but the record still lists email.
+    await deliver(consentChanged({ sequence: 2, channels: ["whatsapp", "email"], contact: { whatsapp: PHONE }, changed: ["whatsapp"] }));
+    expect(learner()).toMatchObject({ channels: ["whatsapp"], deniedChannels: ["email"] });
+    expect(leads()[0].emailOptedOutAt).toBeInstanceOf(Date);
   });
 });
 

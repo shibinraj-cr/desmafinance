@@ -50,8 +50,8 @@ function mergeVars(lead: {
 // lead so the message shows on the lead's timeline; Gmail files a copy in the
 // sender mailbox's Sent folder. Honours a soft daily cap, and skips any address
 // emailed within BULK_EMAIL_COOLDOWN_DAYS, so re-running a selection is safe.
-// Never emails an address that asked not to be emailed (Lead.emailOptedOutAt on
-// any lead holding it — today a DESMA LEARN learner who did not tick email).
+// Never emails an address that may not be emailed (Lead.emailOptedOutAt on any
+// lead holding it — today only a DESMA LEARN learner without email consent).
 export const POST = withApiHandler(async (req: Request) => {
   const { userId, perms } = await getCurrentUserAndPermissions();
   if (!userId || !perms) throw unauthorized();

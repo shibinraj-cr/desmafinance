@@ -16,7 +16,9 @@ Merging this to `main` deploys it, and the deploy runs
 database. The migration only adds things:
 
 - one nullable column, `Lead.emailOptedOutAt`;
-- three new tables, `DesmaLearnLearner`, `DesmaLearnEvent` and `DesmaLearnWithdrawal`;
+- three new tables, `DesmaLearnLearner` (with the learner's own name, number
+  and address as last sent, for the lead card), `DesmaLearnEvent` and
+  `DesmaLearnWithdrawal`;
 - one lead source row, **DESMA LEARN** (code `desma_learn`). It is skipped if a
   source with that code or label already exists.
 
@@ -77,8 +79,15 @@ only credential.
    learner, so each learner's events are applied one at a time:
    - A key already stored is a repeat. It gets `200 { duplicate: true }` and is
      not applied again.
-   - An event whose `learner.sequence` is at or below one already seen for that
-     learner is stale. It is stored and ignored.
+   - An event is stale, and is stored and ignored, when its `learner.sequence`
+     is at or below one already applied for that learner (or refused as under
+     18), or below a withdrawal already received for them, whatever became of
+     it. A later change that could not be applied (it arrived before its
+     learner's lead, which DESMA LEARN dead-lettered and later re-sent with
+     `--retry-dead`) does not make the lead stale: a change only adds a channel
+     or changes a detail, so applying the older lead never allows more contact
+     than the learner agreed to. The lead's timeline says a later change was
+     not applied, and the learner's next change brings it up to date.
    - Otherwise it is applied, and the event is stored with what was done. Only
      the key, type, learner id, sequence and outcome are stored, never the body.
 
@@ -109,7 +118,11 @@ sequences and outcomes only, and for an error only its name and code.
   number fields) or address is already on a lead is linked to the oldest such
   lead. That lead keeps its source, gets a re-inquiry "via DESMA LEARN" and the
   usual re-inquiry tasks, and the learner's contact details only fill blanks on
-  it.
+  it (a new DESMA LEARN number goes in the second number when that is blank or
+  holds the learner's previous one). A Lost lead is **not** revived into
+  Re-Marketing: that stage starts the marketing drip, and the learner agreed to
+  a call, not to marketing. See "Matched leads" below for which channels may
+  be used on it.
 - **Otherwise, a new lead.** It has source **DESMA LEARN** and external key
   `desma-learn:<learner id>`, and is born unassigned. Marketing Admins get a
   bell telling them which channels may be used. From there it follows normal
@@ -117,6 +130,9 @@ sequences and outcomes only, and for an error only its name and code.
 - **The WhatsApp intro** is sent only when `whatsapp` is in
   `consent.channels`. For any other learner the lead's `whatsappOptedOutAt` is
   stamped, and the assignment intro (`leadAssignedSkipReason`) is skipped.
+- **A channel counts only with its contact detail.** A channel listed in
+  `consent.channels` whose contact detail the event does not carry (DESMA
+  LEARN scrubs a withdrawn detail) is read as not agreed.
 - The consent record, the privacy notice version and language, the age basis,
   and `readinessCoverage` are kept on the learner. The lead page shows the
   coverage as **questions answered per area**: never a score, a level or a
@@ -127,15 +143,20 @@ sequences and outcomes only, and for an error only its name and code.
 Both take effect at once, inside the transaction, and both put a
 **CONSENT_CHANGED** entry on the lead's timeline. A change replaces the
 allowed channels and updates the contact details (on DESMA LEARN's own lead;
-on a matched lead it only fills blanks). A withdrawal removes the channels it
-names. A change or withdrawal whose channels cannot be read stops **every**
-channel until the next readable event.
+on a matched lead it only fills blanks, as above). A withdrawal removes the
+channels it names, and DesGro remembers them as withdrawn
+(`DesmaLearnLearner.deniedChannels`) until the learner gives them again. A
+change or withdrawal whose channels cannot be read stops **every** channel
+until the next readable event. A change whose consent record fails the age
+rule is refused like a lead: every channel is stopped.
 
 ## The rule every sender follows
 
-A channel may be used only when the learner agreed to it and DesGro has not
-stopped it. That decides two stamps on the lead, which `consent.ts` keeps in
-line after every event:
+On the lead DESMA LEARN made, a channel may be used only when the learner
+agreed to it and DesGro has not stopped it. On an existing lead the learner
+was matched to, see "Matched leads" below. That decides two stamps on the
+lead, which `consent.ts` (`usableChannels`, `planStamps`) keeps in line after
+every event:
 
 - `whatsappOptedOutAt` (already honoured, per number, by every automated
   WhatsApp sender);
@@ -145,33 +166,58 @@ line after every event:
 | --- | --- |
 | Assignment intro (Wabis or Cloud API) | the WhatsApp stamp, when queued and again at send time |
 | Study-abroad intro | the WhatsApp stamp, when clicked and again at send time |
-| Re-marketing drip | the WhatsApp stamp (campaign stopped), and again at send time |
-| Broadcasts | the WhatsApp stamp (recipient skipped, and again at drain) |
+| Re-marketing drip | the WhatsApp stamp (campaign stopped), and again at send time, and the learner's purpose (below) |
+| Broadcasts | the WhatsApp stamp (recipient skipped, and again at drain), and the learner's purpose (below) |
 | Task reminders | the WhatsApp stamp for WhatsApp, the email stamp for email |
 | Lead Handling Check | the WhatsApp stamp (`checkAutomatedSend`) |
 | Agreement invites | the WhatsApp stamp for WhatsApp, the email stamp for email |
-| Bulk email | the email stamp (counted as "asked not to be emailed") |
+| Bulk email | the email stamp (counted as "no email consent in DESMA LEARN") |
 | Lead page **Email** | the email stamp, and the learner's channels |
-| Lead page **WhatsApp** (wa.me), Inbox reply, voice note, start a chat | the learner's channels (`not_consented`, 403) |
-| Lead page **Call** | the learner's channels: no dialler link, and the button is off |
+| Lead page **WhatsApp** (wa.me), Inbox reply, voice note, start a chat | the learner's channels (`not_consented`, 403); on the learner's own lead, only their current DESMA LEARN number, so an old number's thread cannot be used |
+| Lead page **Call** | the learner's channels: the dialog still opens, so a call the learner made can be logged, but shows no number to call |
+| Mail, WhatsApp and call links on the leads list, My Day, Tasks, the daily lead report and the uncontacted-lead pop-up | the learner's channels (`desmaLearnRules` in `guards.ts`, one query per page): no link for a channel not agreed, and **140/1600 only** next to every call link |
+
+**Purpose.** DESMA LEARN asks only for `counsellor-call`. A learner whose
+consent does not name `marketing` is kept out of every marketing send
+(`checkAutomatedSend` with purpose `marketing` answers `opted_out`, so a
+broadcast skips them and a re-marketing drip stops), on their own lead and on
+any lead holding their number. Service messages (the assignment intro, task
+reminders, Lead Check) are not affected.
+
+**Matched leads.** When a learner is linked to a lead that was already in the
+CRM, the person's existing relationship stands: a channel the learner merely
+did not tick in DESMA LEARN keeps that lead's usual rules, and is not stamped.
+A channel they withdraw (or that DesGro stops) is stamped and blocked on it,
+and if they withdraw every channel, every channel is stopped. The DESMA LEARN
+card shows such a channel as **Not ticked (usual rules)**, along with the
+learner's own name and current contact details.
+
+**Deleting a lead.** A lead that holds a DESMA LEARN learner's consent record
+cannot be deleted (`DELETE /api/crm/leads/[id]` answers `409
+desma_learn_lead`): deleting it would lift the protection from every other
+lead with the same number or address. Stop contact, or mark it Lost.
 
 A stamp DesGro did not set itself (for example the candidate's own STOP on an
 older lead the learner was matched to) is never lifted by a grant in DESMA
-LEARN.
+LEARN. A refused email says the reason is DESMA LEARN consent.
 
 ## Calls
 
 Every call to a DESMA LEARN lead comes from DESMA's TRAI-registered
 **140-series or 1600-series** numbers, never from a counsellor's own mobile.
 This holds until DESMA's legal review says otherwise in writing. The lead page
-shows this rule on the DESMA LEARN card and in the call dialog.
+shows this rule on the DESMA LEARN card and in the call dialog, and every other
+call link to a DESMA LEARN lead is marked **140/1600 only**.
 
 ## Withdrawals from DesGro
 
 A learner can also withdraw through DesGro:
 
 - by replying STOP on WhatsApp (`src/lib/wa/mirror.ts`), which withdraws
-  WhatsApp;
+  WhatsApp. If the stop cannot be recorded, the WhatsApp webhook answers an
+  error, so Meta redelivers the STOP and it is tried again. A STOP older than
+  the learner's latest WhatsApp grant (an old message redelivered late) is
+  ignored;
 - by asking a counsellor to stop, who clicks **Stop contact** on the lead page
   for one channel or all of them (`POST /api/crm/leads/[id]/desma-learn/stop`).
   Anyone who may edit the lead may do this.
@@ -182,7 +228,8 @@ then queued in `DesmaLearnWithdrawal`. `/api/cron/desma-learn` (every five
 minutes) POSTs it to `<DESMA_LEARN_BASE_URL>/api/crm/inbound/withdrawal`:
 
 - It is signed the same way as the inbound events, with both secrets while the
-  secret is being changed.
+  secret is being changed, at the moment each call goes out (never with the
+  time the cron run started).
 - The body is `{ learnerId, channels, reason, requestedAt }`, where `reason` is
   `whatsapp-stop` or `counsellor-request`.
 - The body and the `Idempotency-Key` are stored, so every retry sends the same
@@ -199,12 +246,11 @@ then the stop stays in force here, whatever older event still arrives.
 
 ## Not done yet
 
-- **Purpose.** The only purpose today is `counsellor-call`, and stamps are
-  per channel. A learner who agreed to WhatsApp for a counsellor call can
-  still receive marketing broadcasts on WhatsApp. DESMA's legal review should
-  decide whether broadcasts need their own consent.
+- **Purpose.** Marketing is held back until a learner's consent names
+  `marketing`, which DESMA LEARN does not ask for yet. Whether it should, and
+  for which messages, is for DESMA's legal review.
 - **Erasure.** A withdrawn channel's contact detail is blocked, not deleted.
   Retention and erasure are not built yet.
-- **Matched leads.** When a learner is matched to an older lead, the
-  learner's stamps apply to that lead and, per number, to every lead with the
-  same number. This errs towards less contact.
+- **Stamps per number.** A learner's stamps apply, per number and per address,
+  to every lead holding them, not only the linked lead. This errs towards less
+  contact.

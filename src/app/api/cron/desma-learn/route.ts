@@ -26,7 +26,8 @@ async function handle(req: Request): Promise<NextResponse> {
     req.headers.get("authorization") === `Bearer ${secret}` || url.searchParams.get("key") === secret;
   if (!authed) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
-  const summary = await sendDueWithdrawals({ now: new Date() });
+  // The real clock, read afresh for each try (never one time for the batch).
+  const summary = await sendDueWithdrawals();
   return NextResponse.json({ ok: true, ...summary });
 }
 

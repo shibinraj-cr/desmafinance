@@ -445,9 +445,19 @@ export const DELETE = withApiHandler(async (_req: Request, { params }: Ctx) => {
 
   const existing = await prisma.lead.findUnique({
     where: { id: params.id },
-    select: { id: true, candidateName: true },
+    select: { id: true, candidateName: true, desmaLearn: { select: { id: true } } },
   });
   if (!existing) throw notFound();
+  // A DESMA LEARN learner's consent — what they agreed to and withdrew, and the
+  // stamps that hold every sender to it — hangs off this lead. Deleting it would
+  // silently lift that protection from any other lead with the same number or
+  // address, so it is refused (src/lib/desma-learn/, DESMA_LEARN.md).
+  if (existing.desmaLearn) {
+    throw conflict(
+      "This lead holds a DESMA LEARN learner's consent record, so it cannot be deleted. Use Stop contact on the DESMA LEARN card instead, or mark it Lost.",
+      "desma_learn_lead",
+    );
+  }
 
   // Notes + activities cascade-delete with the lead.
   await prisma.lead.delete({ where: { id: params.id } });
