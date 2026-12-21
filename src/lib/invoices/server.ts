@@ -621,6 +621,8 @@ async function prepare(db: Db, input: IssueInput, settings: InvoiceSettings): Pr
         signFor: entity.signFor,
         thanksLine: entity.thanksLine,
         signatoryName: entity.signatoryName,
+        // Domestic and export alike; the UAE company has no GSTIN.
+        gstin: entityCode === "DIPL" ? entity.gstin : null,
       },
       billTo: { name, lines: billToLines(billTo) },
       description,
@@ -878,7 +880,10 @@ export async function correctInvoiceNumber(
       if (pcTaken) throw conflict(`Partner Commissions already used ${pcTaken.number}.`, "number_taken");
 
       const snap = inv.snapshot as unknown as InvoiceSnapshot;
-      const entity = await tx.invoiceEntity.findUnique({ where: { code: inv.entityCode }, select: { signaturePng: true, signatureMime: true } });
+      const entity = await tx.invoiceEntity.findUnique({
+        where: { code: inv.entityCode },
+        select: { signaturePng: true, signatureMime: true, gstin: true },
+      });
       const dom = snap.layout === "dipl-dom";
       const pdf = await buildCandidateInvoicePdf({
         layout: snap.layout,
@@ -887,7 +892,8 @@ export async function correctInvoiceNumber(
         invoiceDate,
         paymentTerm: PAYMENT_TERM,
         currency: inv.currency,
-        issuer: snap.issuer,
+        // Invoices issued before the GSTIN was printed froze an issuer without one.
+        issuer: { ...snap.issuer, gstin: inv.entityCode === "DIPL" ? (snap.issuer.gstin ?? entity?.gstin ?? null) : null },
         billTo: { name: inv.billToName, lines: inv.billToAddress.split("\n").filter(Boolean) },
         description: inv.description,
         intakeMonth: snap.intakeMonth,

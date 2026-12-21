@@ -12,6 +12,8 @@ import fontkit from "@pdf-lib/fontkit";
  *   "dipl-exp"  DESCRIPTION | Intake Month | Amount, total "624.08(41300)"
  *   "dllc"      DESCRIPTION | QTY | Amount | TOTAL, total "AED1,400.00"
  *
+ * Both DIPL layouts print the company's GSTIN under its address; DLLC has none.
+ *
  * Pure: everything printed arrives in the argument (logo, font and signature
  * as bytes), so a route and a test render the same file. The result is
  * stored when the invoice is issued and never rendered again.
@@ -26,7 +28,15 @@ export type InvoicePdfInput = {
   invoiceDate: string; // YYYY-MM-DD
   paymentTerm: string;
   currency: string;
-  issuer: { legalName: string; headerLines: string; signFor: string; thanksLine: string; signatoryName: string };
+  issuer: {
+    legalName: string;
+    headerLines: string;
+    signFor: string;
+    thanksLine: string;
+    signatoryName: string;
+    /** The India company's GSTIN, printed under its address. Null on the UAE company's invoices. */
+    gstin?: string | null;
+  };
   billTo: { name: string; lines: string[] };
   description: string;
   intakeMonth: string | null;
@@ -182,7 +192,7 @@ function printedTexts(input: InvoicePdfInput): string[] {
     input.number,
     input.paymentTerm,
     input.currency,
-    ...Object.values(input.issuer),
+    ...Object.values(input.issuer).map((v) => v ?? ""),
     input.billTo.name,
     ...input.billTo.lines,
     input.description,
@@ -267,6 +277,14 @@ export async function buildCandidateInvoicePdf(input: InvoicePdfInput): Promise<
   y -= 13.5;
   for (const l of wrap(fonts, input.issuer.headerLines, 8.6, X1 - X0 - 120)) {
     draw(page, fonts, l, X0, y, 8.6, { color: SOFT });
+    y -= 11.2;
+  }
+  const gstin = input.issuer.gstin?.trim().toUpperCase();
+  // Not twice, if Finance already typed it into the lines under the name.
+  if (gstin && !input.issuer.headerLines.toUpperCase().includes(gstin)) {
+    const label = "GSTIN: ";
+    draw(page, fonts, label, X0, y, 8.6, { bold: true });
+    draw(page, fonts, gstin, X0 + textWidth(fonts, label, 8.6, true), y, 8.6, { color: SOFT });
     y -= 11.2;
   }
 

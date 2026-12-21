@@ -1,11 +1,21 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { buildCandidateInvoicePdf, inr, plain, stampWatermark, totalText, type InvoicePdfInput } from "@/lib/invoices/pdf";
 import { amountInWords, splitGst } from "@/lib/invoices/core";
 
 const font = new Uint8Array(readFileSync(join(__dirname, "..", "public", "fonts", "esign", "NotoSans-Regular.ttf")));
+
+/** The page's text layer, joined, as pdf.js reads it. */
+async function pageText(bytes: Uint8Array): Promise<string> {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(require.resolve("pdfjs-dist/legacy/build/pdf.worker.mjs")).href;
+  const page = await (await pdfjs.getDocument({ data: bytes, isEvalSupported: false }).promise).getPage(1);
+  const { items } = await page.getTextContent();
+  return items.map((i) => ("str" in i ? i.str : "")).join("");
+}
 
 function input(over: Partial<InvoicePdfInput> = {}): InvoicePdfInput {
   const s = splitGst(34220, true);
@@ -57,6 +67,26 @@ describe("candidate invoice PDF", () => {
   it("still renders without the font, writing Rs. for the rupee", async () => {
     const bytes = await buildCandidateInvoicePdf(input({ unicodeFont: null }));
     expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
+  });
+
+  it("prints the India company's GSTIN on domestic and export invoices, and none on the UAE one", async () => {
+    const gstin = "32ABCDE1234F1Z5";
+    for (const layout of ["dipl-dom", "dipl-exp"] as const) {
+      const bytes = await buildCandidateInvoicePdf(
+        input({ layout, tax: layout === "dipl-dom" ? input().tax : null, issuer: { ...input().issuer, gstin } }),
+      );
+      expect(await pageText(bytes)).toContain(`GSTIN: ${gstin}`);
+    }
+    const uae = await buildCandidateInvoicePdf(input({ layout: "dllc", tax: null, currency: "AED", issuer: { ...input().issuer, gstin: null } }));
+    expect(await pageText(uae)).not.toContain("GSTIN");
+  });
+
+  it("doesn't print the GSTIN twice when the lines under the name already carry it", async () => {
+    const gstin = "32ABCDE1234F1Z5";
+    const bytes = await buildCandidateInvoicePdf(
+      input({ issuer: { ...input().issuer, headerLines: `1 Sample Road\nGSTIN: ${gstin.toLowerCase()}`, gstin } }),
+    );
+    expect((await pageText(bytes)).toUpperCase().split(gstin).length - 1).toBe(1);
   });
 
   it("stamps a copy and leaves the original untouched", async () => {
