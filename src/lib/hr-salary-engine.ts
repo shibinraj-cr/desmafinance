@@ -11,6 +11,14 @@ import {
   type PfSegment,
   type PfSegmentCalc,
 } from "./hr-pf";
+import {
+  computeEsi,
+  esiSegmentsForWindow,
+  toEsiRule,
+  LEGACY_ESI_RULE,
+  type EsiSegment,
+  type EsiSegmentCalc,
+} from "./hr-esi";
 
 /**
  * Salary calculation engine.
@@ -32,8 +40,9 @@ import {
  *   daysAttended    = workingDaysBase − totalLeaveForLop   (paid days)
  *   basicAfterLop   = basic × (daysAttended / workingDaysBase)
  *   salaryBeforeEsi = gross − (dailyBasis × totalLeaveForLop)
- *   ESI employee 0.75% · employer 3.25% on salaryBeforeEsi
- *     (only if esiApplicable AND gross ≤ ₹21,000 statutory ceiling)
+ *   ESI employee % · employer % on salaryBeforeEsi, from the effective-dated
+ *     HrEsiRule for the period (only if esiApplicable AND gross ≤ the rule's
+ *     ceiling, ₹21,000) — see src/lib/hr-esi.ts
  *   PF  employee 12%   · employer 12%   on basicAfterLop   (if pfApplicable)
  *   PT  = professionalTax (flat, set by Kerala slab)
  *   net = salaryBeforeEsi − ESI(E) − PF(E) − PT
@@ -48,10 +57,12 @@ export const DEFAULT_ALLOWANCE_PCTS = {
   special: 15,
 } as const;
 
-/// Statutory rates. Employer-side ESI was historically 3.25% but DESMA's
-/// payroll uses 3.75% (per the May 2026 salary structure sheet).
-export const ESI_EMPLOYEE_RATE = 0.0075;
-export const ESI_EMPLOYER_RATE = 0.0375;
+/// LEGACY ESI constants. ESI is now governed by effective-dated HrEsiRule rows
+/// (see src/lib/hr-esi.ts), edited under Payroll → Statutory Settings. These
+/// mirror the built-in fallback rule (the rates hard-coded before the rules
+/// existed), applied only when no HrEsiRule covers a period.
+export const ESI_EMPLOYEE_RATE = LEGACY_ESI_RULE.employeeRatePct / 100;
+export const ESI_EMPLOYER_RATE = LEGACY_ESI_RULE.employerRatePct / 100;
 /// LEGACY PF constants. PF is now governed by effective-dated HrPfRule rows
 /// (see src/lib/hr-pf.ts) selected by salary-period date — ₹15,000 through
 /// 16 Sep 2026, ₹25,000 from 17 Sep 2026. These constants only back the
@@ -134,6 +145,11 @@ export type SalaryCalc = SalaryBreakdown & {
   salaryBeforeEsi: number;
   esiEmployee: number;
   esiEmployer: number;
+  // ——— ESI audit detail (rule-based; see src/lib/hr-esi.ts) ———
+  /** ESI applied for at least part of the month. */
+  esiCovered: boolean;
+  /** Rule applied per calendar segment (2 entries on a transition cycle). */
+  esiSegments: EsiSegmentCalc[];
   /** Total employee PF deduction (statutory + voluntary). */
   pfEmployee: number;
   /** Total employer PF contribution (EPF + EPS). */
@@ -193,9 +209,12 @@ export function suggestProfessionalTax(grossMonthly: number): number {
   return 125;
 }
 
-/** ESI applies when gross ≤ ₹21,000/month. */
-export function isEsiApplicable(grossMonthly: number): boolean {
-  return grossMonthly <= 21000;
+/** ESI applies when gross ≤ the ceiling (₹21,000/month unless a rule says otherwise). */
+export function isEsiApplicable(
+  grossMonthly: number,
+  ceiling: number = LEGACY_ESI_RULE.wageCeiling,
+): boolean {
+  return grossMonthly <= ceiling;
 }
 
 export function calcLine(args: {
@@ -266,6 +285,17 @@ export function calcLine(args: {
    * false (EPS member).
    */
   epsExempt?: boolean;
+  /**
+   * Statutory ESI rule configuration for this payroll window: the effective-
+   * dated rule segments covering the cycle (built once per run via
+   * esiSegmentsForWindow) and the cycle's calendar-day total. Omitted → the
+   * built-in legacy rule (₹21,000 ceiling, 0.75% / 3.75%) applies to the whole
+   * month, reproducing the pre-rules behaviour exactly.
+   */
+  esi?: {
+    segments: EsiSegment[];
+    totalDays: number;
+  };
 }): SalaryCalc {
   const wd = args.workingDaysBase;
   const breakdown = deriveBreakdown(args.basic, args);
@@ -315,14 +345,25 @@ export function calcLine(args: {
   const basicAfterLop = round2(args.basic * retainedFraction);
 
   // ESI applies only when the structure flag is on AND gross is within the
-  // statutory ₹21,000/month ceiling. Enforcing the ceiling here — not just
+  // rule's ceiling (₹21,000/month). Enforcing the ceiling here — not just
   // trusting the saved flag — means a stale/incorrect esiApplicable=true on a
   // high earner's structure can never wrongly deduct ESI. (e.g. Devika &
   // Shibin Raj, whose Jan-2026 structures carried esiApplicable=true despite
-  // ₹1.5L+ gross, so the Apr-2026 run wrongly deducted ESI.)
-  const esiApplies = args.esiApplicable && isEsiApplicable(gross);
-  const esiEmployee = esiApplies ? round(salaryBeforeEsi * ESI_EMPLOYEE_RATE) : 0;
-  const esiEmployer = esiApplies ? round(salaryBeforeEsi * ESI_EMPLOYER_RATE) : 0;
+  // ₹1.5L+ gross, so the Apr-2026 run wrongly deducted ESI.) Rates come from
+  // the effective-dated rule(s) covering the window — see src/lib/hr-esi.ts.
+  const esiConf = args.esi ?? {
+    segments: [{ rule: LEGACY_ESI_RULE, from: new Date(0), to: new Date(0), days: 1 }],
+    totalDays: 1,
+  };
+  const esi = computeEsi({
+    applicable: args.esiApplicable,
+    gross,
+    wage: salaryBeforeEsi,
+    segments: esiConf.segments,
+    totalDays: esiConf.totalDays,
+  });
+  const esiEmployee = esi.employee;
+  const esiEmployer = esi.employer;
   // PF: eligible wage × rate under the effective-dated statutory rule(s)
   // covering this payroll window — prorated per rule segment when the window
   // straddles a rule boundary (e.g. the 17 Sep 2026 ceiling change). The
@@ -373,6 +414,8 @@ export function calcLine(args: {
     salaryBeforeEsi,
     esiEmployee,
     esiEmployer,
+    esiCovered: esi.covered,
+    esiSegments: esi.segments,
     pfEmployee,
     pfEmployer,
     professionalTax: pt,
@@ -577,6 +620,14 @@ export async function computeSalaryRun(monthKey: string, userId: string | null):
     start,
     end,
   );
+  // Statutory ESI rules, selected the same way (HR edits them under Payroll →
+  // Statutory Settings).
+  const esiRuleRows = await prisma.hrEsiRule.findMany({ orderBy: { effectiveFrom: "asc" } });
+  const { segments: esiSegments, usedFallback: esiFallback } = esiSegmentsForWindow(
+    esiRuleRows.map(toEsiRule),
+    start,
+    end,
+  );
 
   // Recomputing is how HR reopens an approved run, which re-raises its salaries
   // on the next approval. So it takes back what Finance hasn't submitted, and
@@ -641,6 +692,11 @@ export async function computeSalaryRun(monthKey: string, userId: string | null):
   if (pfFallback) {
     warnings.push(
       `No PF statutory rule covers part of the ${monthKey} cycle — the built-in ₹15,000 ceiling was applied there. Check HR → Salary → Statutory Settings.`,
+    );
+  }
+  if (esiFallback) {
+    warnings.push(
+      `No ESI statutory rule covers part of the ${monthKey} cycle — the built-in 0.75% / 3.75% rates were applied there. Check HR → Salary → Statutory Settings.`,
     );
   }
   let totalNet = 0;
@@ -774,6 +830,7 @@ export async function computeSalaryRun(monthKey: string, userId: string | null):
         voluntaryPct: structure.pfVoluntaryPct == null ? null : Number(structure.pfVoluntaryPct),
       },
       epsExempt: e.epsExempt,
+      esi: { segments: esiSegments, totalDays: cycleDayTotal },
     });
 
     await prisma.hrSalaryRunLine.create({
@@ -815,6 +872,13 @@ export async function computeSalaryRun(monthKey: string, userId: string | null):
           employeeStatutory: calc.pfEmployeeStatutory,
           employeeVpf: calc.pfEmployeeVpf,
           segments: calc.pfSegments,
+        },
+        // ESI audit trail — the rule(s) and rates this line was charged at.
+        esiRuleId: calc.esiSegments.at(-1)?.ruleId ?? null,
+        esiRuleCode: calc.esiSegments.at(-1)?.ruleCode ?? null,
+        esiDetail: {
+          covered: calc.esiCovered,
+          segments: calc.esiSegments,
         },
         bankAccount: e.accountNumber,
         bankIfsc: e.ifsc,

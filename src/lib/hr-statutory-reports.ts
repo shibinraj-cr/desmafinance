@@ -34,7 +34,11 @@ const LEGACY_EPS_RATE_PCT = 8.33;
  */
 const EDLI_WAGE_CEILING = 15000;
 
-/** ESI stops applying above this gross (mirrors isEsiApplicable in the engine). */
+/**
+ * ESI stopped applying above this gross for lines computed before the
+ * effective-dated ESI rules (src/lib/hr-esi.ts). Newer lines carry the
+ * engine's coverage decision in esiDetail.
+ */
 export const ESI_GROSS_CEILING = 21000;
 
 /** ECR sheet header — exact wording of the sheet the EPFO portal flow uses. */

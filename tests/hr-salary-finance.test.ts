@@ -21,6 +21,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: vi.fn(),
     hrPfRule: { findMany: vi.fn() },
+    hrEsiRule: { findMany: vi.fn() },
     hrSalaryRun: { findUnique: vi.fn(), upsert: vi.fn() },
     hrSalaryRunLine: { deleteMany: vi.fn() },
     hrAuditLog: { create: vi.fn() },
@@ -57,6 +58,7 @@ import { POST as compute } from "@/app/api/hr/salary/route";
 const mock = prisma as unknown as {
   $transaction: ReturnType<typeof vi.fn>;
   hrPfRule: { findMany: ReturnType<typeof vi.fn> };
+  hrEsiRule: { findMany: ReturnType<typeof vi.fn> };
   hrSalaryRun: { findUnique: ReturnType<typeof vi.fn> };
   hrSalaryRunLine: { deleteMany: ReturnType<typeof vi.fn> };
   hrAuditLog: { create: ReturnType<typeof vi.fn> };
@@ -411,6 +413,7 @@ describe("recomputing a run", () => {
     auth.perms = hrManager;
     auth.userId = "hr-1";
     mock.hrPfRule.findMany.mockResolvedValue([]);
+    mock.hrEsiRule.findMany.mockResolvedValue([]);
   });
 
   it("is refused once Finance has submitted anything, before a single write", async () => {

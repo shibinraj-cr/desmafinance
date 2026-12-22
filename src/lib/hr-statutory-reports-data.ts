@@ -10,6 +10,15 @@ import {
   type StatutoryLineInput,
 } from "./hr-statutory-reports";
 
+/** The `covered` flag computeSalaryRun froze into esiDetail; null on pre-rules lines. */
+function esiCoveredFromDetail(detail: unknown): boolean | null {
+  if (detail && typeof detail === "object" && "covered" in detail) {
+    const covered = (detail as { covered: unknown }).covered;
+    if (typeof covered === "boolean") return covered;
+  }
+  return null;
+}
+
 export type StatutoryReportData = {
   run: { id: string; monthKey: string; status: string };
   ecr: EcrRow[];
@@ -67,9 +76,14 @@ export async function getStatutoryReportData(runId: string): Promise<StatutoryRe
     const structure = isTrainee ? null : await structureForMonth(e.id, run.monthKey);
 
     const gross = Number(line.monthlySalary);
+    // Lines computed under the ESI rules carry the engine's own coverage
+    // decision (flag × the period's rule ceiling); older lines re-derive it
+    // against the ₹21,000 ceiling they were computed with.
+    const frozenEsiCovered = esiCoveredFromDetail(line.esiDetail);
     const esiMember =
       Number(line.esiEmployee) > 0 ||
-      (!!structure && structure.esiApplicable && gross <= ESI_GROSS_CEILING);
+      (frozenEsiCovered ??
+        (!!structure && structure.esiApplicable && gross <= ESI_GROSS_CEILING));
     const pfMember = Number(line.pfTotal) > 0 || (!!structure && structure.pfApplicable);
     if (!esiMember && !pfMember) continue;
 

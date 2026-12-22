@@ -82,6 +82,7 @@ model User {
   hrSalaryRunsApproved   HrSalaryRun[]        @relation("HrSalaryRunApprover")
   hrSalaryAdjustments    HrSalaryAdjustment[] @relation("HrSalaryAdjustmentCreator")
   hrPfRulesCreated       HrPfRule[]           @relation("HrPfRuleCreator")
+  hrEsiRulesCreated      HrEsiRule[]          @relation("HrEsiRuleCreator")
   hrPoliciesPublished    HrPolicy[]           @relation("HrPolicyPublisher")
   hrTrainingsCreated     HrTraining[]         @relation("HrTrainingCreator")
   hrNotificationsCreated HrNotification[]     @relation("HrNotificationCreator")
@@ -2065,6 +2066,32 @@ model HrPfRule {
   @@index([effectiveFrom])
 }
 
+/// Effective-dated statutory ESI (ESIC) rules, edited by HR under Payroll →
+/// Statutory Settings. Payroll selects them by salary-period date (see
+/// src/lib/hr-esi.ts), so a rate change applies from its effective date only
+/// and history stays put. Append-only: adding a rule closes the open one the
+/// day before; only a future-dated rule that no run has used can be deleted.
+model HrEsiRule {
+  id              String    @id @default(cuid())
+  code            String    @unique
+  /// ESI applies when monthly gross is at or below this, ₹/month.
+  wageCeiling     Decimal   @default(21000) @db.Decimal(10, 2)
+  /// Employee contribution % of the ESI wage (salary before ESI).
+  employeeRatePct Decimal   @default(0.75) @db.Decimal(5, 2)
+  /// Employer contribution % of the ESI wage.
+  employerRatePct Decimal   @default(3.25) @db.Decimal(5, 2)
+  effectiveFrom   DateTime  @db.Date
+  /// Null = open-ended (the currently active rule).
+  effectiveTo     DateTime? @db.Date
+  notes           String?
+  createdById     String?
+  createdBy       User?     @relation("HrEsiRuleCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([effectiveFrom])
+}
+
 model HrLeavePolicy {
   id                String   @id @default(cuid())
   name              String   @unique
@@ -2308,6 +2335,12 @@ model HrSalaryRunLine {
   /// True when the statutory ceiling actually capped the eligible wage.
   pfCeilingApplied Boolean     @default(false)
   pfDetail         Json?
+  /// ——— ESI audit trail, frozen at compute time (see src/lib/hr-esi.ts).
+  /// Rule applied (the LAST segment's for a split cycle); esiDetail carries
+  /// coverage plus every segment's rule, rates, days and contributions.
+  esiRuleId        String?
+  esiRuleCode      String?
+  esiDetail        Json?
   /// Cached net effect of this employee's non-penalty HrSalaryAdjustment rows
   /// (Σ additions − Σ non-penalty deductions). Penalty deductions are NOT here —
   /// they reduce the pre-statutory salary and are baked into the statutory
