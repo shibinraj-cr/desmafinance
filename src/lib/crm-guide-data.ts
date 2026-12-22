@@ -6,6 +6,7 @@ import { ABANDONED_DAYS, FIRST_RESPONSE_SLA_HOURS, SLA_THRESHOLD_DAYS, STUCK_DAY
 import { FOLLOW_UP_CAP_DAYS, FOLLOW_UP_REVIEW_DAYS, REMARKETING_CAP_DAYS, getLifecycleConfig } from "./crm-lifecycle";
 import { getRemarketingConfig } from "./crm-remarketing";
 import { getWaChaseConfig } from "./crm-wa-chase-data";
+import { OPENING_FIELDS, describeChaseFields } from "./crm-wa-chase";
 import { activeQualityReasons } from "./crm-lead-quality-data";
 import { LOST_STATUS_CODES } from "./crm-reinquiry";
 import { CRM_GUIDE_MODULE_ID, crmGuideQuiz, type GuideFacts } from "./crm-guide";
@@ -64,7 +65,10 @@ export async function loadCrmGuideFacts(): Promise<GuideFacts> {
     remarketingCapOn: lifecycle.remarketingEnabled,
     remarketingOn: remarketing.enabled,
     remarketingOffsets: remarketing.offsets,
-    waChaseOn: waChase.enabled,
+    // Only live counts: in shadow nothing reaches candidates, so BDEs need not know.
+    waChaseOn: waChase.mode === "live",
+    waChaseAskFirst: waChase.fields.filter((x) => OPENING_FIELDS.includes(x)).map((x) => describeChaseFields([x])),
+    waChaseAskLater: waChase.fields.filter((x) => !OPENING_FIELDS.includes(x)).map((x) => describeChaseFields([x])),
     waChaseFollowUps: waChase.templates.length,
     waChaseGapHours: waChase.gapHours,
     waChaseGraceHours: waChase.graceHours,

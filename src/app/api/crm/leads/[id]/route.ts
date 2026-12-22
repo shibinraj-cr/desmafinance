@@ -85,6 +85,13 @@ const PatchSchema = z.object({
     (v) => (v === "" ? null : v),
     z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date of birth must be YYYY-MM-DD").nullable().optional(),
   ),
+  // Nursing experience in years (0 = fresher); "" / null clears it.
+  experienceYears: z.preprocess(
+    (v) => (v === "" ? null : v),
+    z.number().min(0).max(60).nullable().optional(),
+  ),
+  // Experience as the candidate put it ("2 yrs ICU, Aster Medcity"); "" / null clears it.
+  experienceText: z.string().trim().max(120).nullable().optional(),
   country: z.string().trim().max(100).nullable().optional(),
   studyDestination: z.string().trim().max(100).nullable().optional(),
   // Hot / Warm / Cold rating; "" / null clears it.
@@ -112,6 +119,8 @@ const FIELD_LABELS: Record<string, string> = {
   subStatusId: "Status",
   qualificationOther: "Qualification (other)",
   dob: "Date of birth",
+  experienceYears: "Experience (years)",
+  experienceText: "Experience",
   country: "Country",
   studyDestination: "Study Destination",
   temperature: "Temperature",
@@ -197,6 +206,19 @@ export const PATCH = withApiHandler(async (req: Request, { params }: Ctx) => {
       update.dob = nextDob;
       fieldDiff.dob = { from: prevStr, to: nextStr };
     }
+  }
+  if (d.experienceYears !== undefined) {
+    const prev = existing.experienceYears != null ? Number(existing.experienceYears) : null;
+    // One decimal place, as the column stores it ("1 yr 4 months" → 1.3).
+    const next = d.experienceYears == null ? null : Math.round(d.experienceYears * 10) / 10;
+    if (next !== prev) {
+      update.experienceYears = next;
+      fieldDiff.experienceYears = { from: prev == null ? null : String(prev), to: next == null ? null : String(next) };
+    }
+  }
+  if (d.experienceText !== undefined && clean(d.experienceText) !== existing.experienceText) {
+    update.experienceText = clean(d.experienceText);
+    fieldDiff.experienceText = { from: existing.experienceText, to: clean(d.experienceText) };
   }
   if (d.country !== undefined && clean(d.country) !== existing.country) {
     update.country = clean(d.country);

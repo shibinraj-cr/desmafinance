@@ -6,11 +6,11 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 /**
- * WhatsApp details auto-ask sweep, every fifteen minutes (vercel.json): sends
- * the follow-up templates that are due, stops chases a person has taken over,
- * and moves leads that never replied to the configured stage. Does nothing
- * until switched on (`wa_chase_enabled`). See runDetailsChaseSweep in
- * src/lib/crm-wa-chase-data.ts.
+ * WhatsApp details auto-ask sweep, every five minutes (vercel.json): answers
+ * replies once the candidate has gone quiet, sends the follow-up templates
+ * that are due, stops chases a person has taken over, and moves leads that
+ * never replied to the configured stage. Sends nothing unless the mode is live
+ * (`wa_chase_mode`). See runDetailsChaseSweep in src/lib/crm-wa-chase-data.ts.
  *
  * Auth matches the other crons: Vercel sends `Authorization: Bearer $CRON_SECRET`,
  * and `?key=` is accepted for manual triggering. Fail-closed when unset.

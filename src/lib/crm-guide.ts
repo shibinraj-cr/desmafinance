@@ -102,8 +102,12 @@ export type GuideFacts = {
   remarketingCapOn: boolean;
   remarketingOn: boolean;
   remarketingOffsets: number[];
-  /** WhatsApp details auto-ask (src/lib/crm-wa-chase.ts). */
+  /** WhatsApp details auto-ask (src/lib/crm-wa-chase.ts): true only when it is live. */
   waChaseOn: boolean;
+  /** Details asked in the first message, lower-case labels in order ("name", "qualification", …). */
+  waChaseAskFirst: string[];
+  /** Details asked once they answer ("email", "date of birth"). */
+  waChaseAskLater: string[];
   waChaseFollowUps: number;
   waChaseGapHours: number;
   waChaseGraceHours: number;
@@ -144,11 +148,11 @@ export type GuideChange = { date: string; section: string; title: string; detail
  */
 export const CRM_GUIDE_CHANGES: GuideChange[] = [
   {
-    date: "2026-12-09",
+    date: "2026-12-22",
     section: "inbox",
     title: "New WhatsApp numbers are asked for their details",
     detail:
-      "When a new number messages the company WhatsApp, DesGro can reply at once asking for the candidate's name, email and qualification, and send a few reminders if they don't answer. Whatever they send is filled into the lead's empty fields by itself. The reminders stop as soon as they reply, or when you reply, call or change the stage. If they never answer, the lead moves to a stage your admin chose.",
+      "When a new number messages the company WhatsApp, DesGro can reply at once asking for the candidate's name, qualification and experience, then their email and date of birth, and send a few reminders if they don't answer. What they send fills the lead's empty fields, marked **WhatsApp · unverified** until you confirm it; anything that differs from the lead waits in a yellow box for you to **Use** or **Dismiss**. The reminders stop as soon as they reply, or when you reply, call or change the stage. If they never answer, the lead moves to a stage your admin chose.",
   },
   {
     date: "2026-12-09",
@@ -434,6 +438,12 @@ const PERMISSION_HELP: Record<string, string> = {
  * visibleSections()'s job.
  */
 /** "2 days", or "36 hours" when it isn't whole days. */
+/** ["name", "qualification", "experience"] → "name, qualification and experience". */
+function guideList(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
 function waChaseSpan(hours: number): string {
   const d = hours / 24;
   return Number.isInteger(d) ? `${d} day${d === 1 ? "" : "s"}` : `${hours} hours`;
@@ -650,11 +660,15 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
                 kind: "tips" as const,
                 title: "Automatic ask for details (new WhatsApp numbers)",
                 items: [
-                  "DesGro replies to a new number at once, asking for their **name, email and qualification**. The reply shows in the chat as an automatic message.",
+                  `DesGro replies to a new number at once, asking for their **${guideList(f.waChaseAskFirst)}**${
+                    f.waChaseAskLater.length ? `; once they answer, for their **${guideList(f.waChaseAskLater)}**` : ""
+                  }. These show in the chat as automatic messages, and the chat stays in your **Needs reply** list: a robot answering is not you answering.`,
                   f.waChaseFollowUps > 0
                     ? `If they don't answer, ${f.waChaseFollowUps} reminder${f.waChaseFollowUps === 1 ? "" : "s"} go${f.waChaseFollowUps === 1 ? "es" : ""} out, one every ${waChaseSpan(f.waChaseGapHours)}.`
                     : "No reminders are set up, so only the first message goes out.",
-                  "Whatever details they send are copied into the lead's **empty** fields by themselves (a name replaces the phone-number name). Check the timeline: it says what was filled.",
+                  "What they send goes into the lead's **empty** fields (a name replaces the phone-number name). A value filled this way shows **WhatsApp · unverified** until you click its tick, so check it on the call. Nothing you typed is ever replaced.",
+                  "A detail that differs from what the lead already has, or one your admin set to suggest only, waits in a yellow box at the top of **Summary**: click **Use** or **Dismiss**.",
+                  "If they ask a question or send a voice note or file, DesGro tells them a counsellor will reply personally and notifies you: answer them yourself. If they reply **CALL**, you are notified to ring them. Once every detail is in you get **Details in — call now**.",
                   "The reminders stop as soon as the candidate replies, or when you reply on WhatsApp, log a call or change the stage. So if you reach them first, nothing more is sent.",
                   f.waChaseTargetStage
                     ? `No reply at all: ${waChaseSpan(f.waChaseGraceHours)} after the last reminder the lead moves to **${f.waChaseTargetStage}**, and its owner is notified.`
