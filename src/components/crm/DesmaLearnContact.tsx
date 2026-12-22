@@ -4,24 +4,31 @@
  * them on the server, desmaLearnRules):
  *
  *   - a channel the learner did not agree to, or withdrew, has no link at all;
- *   - a call link on a DESMA LEARN lead carries the calling rule: India's TRAI
- *     telemarketing rules apply, so only DESMA's registered 140- or
- *     1600-series numbers, never a counsellor's own mobile, until DESMA's legal
- *     review says otherwise (CRM-HANDOFF.md, "Calls").
+ *   - a call link on a DESMA LEARN lead (a learner involved through the lead
+ *     or its number, not only by sharing its address) carries the calling
+ *     rule: India's TRAI telemarketing rules apply, so only DESMA's registered
+ *     140- or 1600-series numbers, never a counsellor's own mobile, until
+ *     DESMA's legal review says otherwise (CRM-HANDOFF.md, "Calls").
  *
  * No hooks, so server and client components can both use it.
  */
 import { CHANNEL_LABEL, channelList, type Channel } from "@/lib/desma-learn/events";
+import type { ContactRule } from "@/lib/desma-learn/guards";
 
-/** Lead id → the channels that may be used, for the leads a DESMA LEARN learner is involved in. */
-export type DesmaLearnContactRules = Record<string, Channel[]>;
+/** Lead id → its rule, for the leads a DESMA LEARN learner is involved in (guards.ts, desmaLearnRules). */
+export type DesmaLearnContactRules = Record<string, ContactRule>;
 
 export const TRAI_CALL_RULE =
   "DESMA LEARN lead: call only from DESMA's TRAI-registered 140-series or 1600-series number, never from a personal mobile, until DESMA's legal review says otherwise.";
 
-/** May this channel be used for this lead? `allowed` null: not a DESMA LEARN lead, so yes. */
-export function mayUse(allowed: readonly Channel[] | null | undefined, channel: Channel): boolean {
-  return !allowed || allowed.includes(channel);
+/** May this channel be used for this lead? `rule` null: no DESMA LEARN learner is involved, so yes. */
+export function mayUse(rule: Pick<ContactRule, "allowed"> | null | undefined, channel: Channel): boolean {
+  return !rule || rule.allowed.includes(channel);
+}
+
+/** Does a call link to this lead carry the 140/1600 rule? Only when a learner is involved through the lead or its number. */
+export function callRuleApplies(rule: Pick<ContactRule, "phoneInvolved"> | null | undefined): boolean {
+  return !!rule?.phoneInvolved;
 }
 
 /** Why a channel has no link on a DESMA LEARN lead. */

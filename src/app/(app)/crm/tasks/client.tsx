@@ -13,7 +13,7 @@ import { TaskEditDialog, type TaskEditPayload } from "@/components/crm/TaskEditD
 import { reminderStatusLabel, type TaskReminderChannel } from "@/lib/crm-task-reminders";
 import { LeadQualityDialog, qualityDraftFrom } from "@/components/crm/LeadQualityPicker";
 import { QUALITY_GATE_MESSAGE, QUALITY_REQUIRED_CODE, type QualityReasonOpt } from "@/lib/crm-lead-quality";
-import { CallRuleHint, NotAgreed, mayUse, type DesmaLearnContactRules } from "@/components/crm/DesmaLearnContact";
+import { CallRuleHint, NotAgreed, callRuleApplies, mayUse, type DesmaLearnContactRules } from "@/components/crm/DesmaLearnContact";
 
 export type BdeOpt = { userId: string; displayName: string; username: string; role: string };
 export type TasksAccess = {
@@ -612,7 +612,7 @@ export function TasksBoard({
                         </Link>
                         {contactRules[t.lead.id] && !mayUse(contactRules[t.lead.id], "call") ? (
                           <span className="block font-normal">
-                            <NotAgreed channel="call" allowed={contactRules[t.lead.id]} />
+                            <NotAgreed channel="call" allowed={contactRules[t.lead.id].allowed} />
                           </span>
                         ) : t.lead.phone ? (
                           <span className="flex items-center gap-xs font-normal">
@@ -622,7 +622,7 @@ export function TasksBoard({
                             >
                               {t.lead.phone}
                             </a>
-                            {contactRules[t.lead.id] && <CallRuleHint />}
+                            {callRuleApplies(contactRules[t.lead.id]) && <CallRuleHint />}
                           </span>
                         ) : (
                           <span className="block font-normal text-label-sm text-on-surface-variant/50">—</span>

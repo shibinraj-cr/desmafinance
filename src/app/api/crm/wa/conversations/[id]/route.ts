@@ -187,12 +187,12 @@ export const GET = withApiHandler(async (req: Request, { params }: { params: { i
   const rule = isMobileAppRequest(req)
     ? await desmaLearnRule({ leadId: conversation.lead?.id ?? null, phoneE164: conversation.phoneE164, email: conversation.lead?.email ?? null })
     : null;
-  const leadContact = conversation.lead ? forMobileApp({ phone: conversation.lead.phone, email: conversation.lead.email }, rule?.allowed) : null;
+  const leadContact = conversation.lead ? forMobileApp({ phone: conversation.lead.phone, email: conversation.lead.email }, rule) : null;
 
   return NextResponse.json({
     conversation: {
       id: conversation.id,
-      phoneE164: rule ? null : conversation.phoneE164,
+      phoneE164: rule?.phoneInvolved ? null : conversation.phoneE164,
       status: conversation.status,
       awaitingReply: conversation.awaitingReply,
       lastMessageAt: conversation.lastMessageAt,

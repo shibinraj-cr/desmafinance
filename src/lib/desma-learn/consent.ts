@@ -6,7 +6,10 @@
  *   channels         what DESMA LEARN last said the learner agrees to;
  *   stoppedChannels  what DesGro itself stopped (a WhatsApp STOP, a counsellor's
  *                    "Stop contact") and DESMA LEARN has not confirmed yet;
- *   deniedChannels   what the learner withdrew and has not given again;
+ *   deniedChannels   what the learner withdrew and has not given again, and
+ *                    on a matched lead what DesGro stopped there that the
+ *                    learner never ticked (stoppedHereAt says when: only a
+ *                    grant made after that stop lifts it, settleStopsHere);
  *   heldChannels     which of the lead's opt-out stamps this hand-off owns.
  *
  * Which channels may be used depends on the lead (usableChannels):
@@ -34,7 +37,7 @@
  * guards (guards.ts) for what a person does by hand. Calls have no automated
  * sender; every call link checks the guards and shows the 140/1600 rule.
  */
-import { CHANNELS, channelList, type Channel, type ConsentRecord } from "./events";
+import { CHANNELS, CHANNEL_LABEL, channelList, type Channel, type ConsentRecord } from "./events";
 
 /** The channels the learner agrees to now: what DESMA LEARN reports, less DesGro's own unconfirmed stops. */
 export function allowedChannels(learner: { channels: readonly string[]; stoppedChannels: readonly string[] }): Channel[] {
@@ -124,6 +127,68 @@ export function channelGrantedAt(consent: ConsentRecord | null, channel: Channel
     if (row.action === "granted" || row.changed.includes(channel)) return new Date(row.at);
   }
   return null;
+}
+
+/**
+ * DesGro's stop of a channel the learner had not ticked in DESMA LEARN, on a
+ * lead they were matched to (stop.ts): when, why, and whether DESMA LEARN was
+ * sent "all" at the time (it then withdrew whatever it held, this one too).
+ * `at` is null when the stored value cannot be read: no grant then counts as
+ * later than the stop.
+ */
+export type StopHere = { at: string | null; reason: "whatsapp-stop" | "counsellor-request"; sentAll: boolean };
+export type StopsHere = Partial<Record<Channel, StopHere>>;
+
+/** `DesmaLearnLearner.stoppedHereAt` as stored. An entry it cannot read still counts as a stop. */
+export function readStopsHere(v: unknown): StopsHere {
+  const out: StopsHere = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const c of CHANNELS) {
+    const s = (v as Record<string, unknown>)[c];
+    if (s === undefined || s === null) continue;
+    const o = typeof s === "object" ? (s as Record<string, unknown>) : {};
+    const at = typeof o.at === "string" && !Number.isNaN(Date.parse(o.at)) ? o.at : null;
+    out[c] = { at, reason: o.reason === "whatsapp-stop" ? "whatsapp-stop" : "counsellor-request", sentAll: o.sentAll === true };
+  }
+  return out;
+}
+
+/**
+ * DesGro's stops of channels the learner had not ticked (StopsHere), once
+ * DESMA LEARN reports `reported` as consented with this consent record. DESMA
+ * LEARN was never told of them, so its events cannot be taken as answering
+ * them:
+ *
+ *   - not reported: still held here (the channel stays on deniedChannels);
+ *   - reported, and given after the stop (channelGrantedAt): the learner gave
+ *     it back in DESMA LEARN, so the stop is lifted;
+ *   - reported, but given before the stop, or the log does not say when (an
+ *     older grant that reached DesGro late): the stop stands. The channel is
+ *     now one the learner ticked, so it joins DesGro's own stops
+ *     (stoppedChannels) and DESMA LEARN is told, as it would have been had
+ *     the grant arrived first.
+ */
+export function settleStopsHere(input: { stops: StopsHere; reported: readonly Channel[]; consent: ConsentRecord | null }): {
+  stops: StopsHere;
+  lifted: Channel[];
+  overtaken: Channel[];
+} {
+  const stops: StopsHere = {};
+  const lifted: Channel[] = [];
+  const overtaken: Channel[] = [];
+  for (const c of CHANNELS) {
+    const s = input.stops[c];
+    if (!s) continue;
+    if (!input.reported.includes(c)) {
+      stops[c] = s;
+      continue;
+    }
+    const given = channelGrantedAt(input.consent, c);
+    const stoppedAt = s.at ? Date.parse(s.at) : NaN;
+    if (given && !Number.isNaN(stoppedAt) && given.getTime() > stoppedAt) lifted.push(c);
+    else overtaken.push(c);
+  }
+  return { stops, lifted, overtaken };
 }
 
 /**
@@ -223,4 +288,31 @@ export function stoppedSummary(
   const what = channels.length === CHANNELS.length ? "every channel" : channelList(channels);
   const tell = told.length ? " DESMA LEARN is being told." : "";
   return `${who}: ${what} stopped.${tell} ${contactNowLine(allowed)}`;
+}
+
+/** On the timeline, when an older grant reaches DesGro after DesGro stopped that channel (settleStopsHere). */
+export function overtakenStopNote(channels: readonly Channel[]): string {
+  const one = channels.length === 1;
+  return `${channelList(channels)} ${one ? "stays" : "stay"} stopped: DesGro stopped ${one ? "it" : "them"} after the learner gave ${one ? "it" : "them"} in DESMA LEARN, so DESMA LEARN is being told.`;
+}
+
+/**
+ * What the lead page asks before a counsellor's Stop contact, by what the
+ * stop will do (stop.ts): `agreed` are the channels the learner ticked and
+ * DesGro still uses, which DESMA LEARN is told about; `usual` are the ones a
+ * matched lead uses under its usual rules, which are stopped in DesGro only.
+ */
+export function stopConfirmMessage(channel: Channel | "all", state: { agreed: readonly Channel[]; usual: readonly Channel[] }): string {
+  const asked: readonly Channel[] = channel === "all" ? CHANNELS : [channel];
+  const told = CHANNELS.filter((c) => asked.includes(c) && state.agreed.includes(c));
+  const here = CHANNELS.filter((c) => asked.includes(c) && !told.includes(c) && state.usual.includes(c));
+  const what = channel === "all" ? "every channel" : CHANNEL_LABEL[channel];
+  const head = `Stop contact by ${what}? This takes effect at once.`;
+  const about = channel === "all" && here.length ? ` about ${channelList(told)}` : "";
+  const toldLine = told.length ? ` DESMA LEARN is told${about}. Only the learner can give ${told.length > 1 ? "them" : "it"} back, in DESMA LEARN.` : "";
+  const one = here.length === 1;
+  const hereLine = here.length
+    ? ` ${channelList(here)} ${one ? "is" : "are"} stopped in DesGro only: the learner never ticked ${one ? "it" : "them"} in DESMA LEARN, so DESMA LEARN is not told, and ${one ? "it stays" : "they stay"} stopped until the learner gives ${one ? "it" : "them"} in DESMA LEARN.`
+    : "";
+  return head + toldLine + hereLine;
 }

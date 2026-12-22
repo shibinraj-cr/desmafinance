@@ -186,7 +186,7 @@ export const GET = withApiHandler(async (req: Request, { params }: { params: { i
   // DesGro Mobile opens the counsellor's own WhatsApp to this number whatever a
   // DESMA LEARN learner agreed to, so it does not get the number of one
   // (src/lib/desma-learn/mobile.ts). Replies in the thread go through DesGro.
-  const hideNumber = isMobileAppRequest(req) && !!(await desmaLearnRule({ leadId: lead.id, phoneE164: conversation.phoneE164 }));
+  const hideNumber = isMobileAppRequest(req) && !!(await desmaLearnRule({ leadId: lead.id, phoneE164: conversation.phoneE164 }))?.phoneInvolved;
 
   return NextResponse.json({
     conversation: {

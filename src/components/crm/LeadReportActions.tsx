@@ -13,8 +13,8 @@ import { createPortal } from "react-dom";
 import { contactHint, type ContactHalves } from "@/lib/crm-contact";
 import { HANDOVER_REJECT_REASONS, handoverChannel } from "@/lib/crm-handover";
 import { Chip, HandoverStatusChip, istDayTime, istTime, tableTd, tableTh } from "./LeadReportParts";
-import { CallRuleHint, NotAgreed, mayUse } from "./DesmaLearnContact";
-import type { Channel } from "@/lib/desma-learn/events";
+import { CallRuleHint, NotAgreed, callRuleApplies, mayUse } from "./DesmaLearnContact";
+import type { ContactRule } from "@/lib/desma-learn/guards";
 
 const btn =
   "inline-flex h-9 items-center gap-xs rounded-lg border border-outline-variant px-md text-label-sm font-semibold text-on-surface hover:bg-surface-container-low disabled:opacity-50";
@@ -107,8 +107,8 @@ export type QueueRow = {
   dueAt: string;
   status: "pending" | "missed";
   halves: ContactHalves;
-  /** A DESMA LEARN learner's usable channels, else null (crm-lead-report-data.ts, QueueItem). */
-  desmaLearn: Channel[] | null;
+  /** A DESMA LEARN learner's rule, else null (crm-lead-report-data.ts, QueueItem). */
+  desmaLearn: ContactRule | null;
 };
 
 function NoteModal({ leadId, name, onClose }: { leadId: string; name: string; onClose: () => void }) {
@@ -195,7 +195,7 @@ export function ContactQueue({ rows, readOnly }: { rows: QueueRow[]; readOnly: b
               {!readOnly && (
                 <div className="mt-sm flex flex-wrap items-center gap-sm">
                   {r.desmaLearn && !mayUse(r.desmaLearn, "call") ? (
-                    <NotAgreed channel="call" allowed={r.desmaLearn} />
+                    <NotAgreed channel="call" allowed={r.desmaLearn.allowed} />
                   ) : (
                     r.phone &&
                     !noteFirst && (
@@ -203,7 +203,7 @@ export function ContactQueue({ rows, readOnly }: { rows: QueueRow[]; readOnly: b
                         <a href={`tel:${r.phone}`} className={btnPrimary}>
                           <Icon name="call" /> Call
                         </a>
-                        {r.desmaLearn && <CallRuleHint />}
+                        {callRuleApplies(r.desmaLearn) && <CallRuleHint />}
                       </span>
                     )
                   )}
@@ -211,7 +211,7 @@ export function ContactQueue({ rows, readOnly }: { rows: QueueRow[]; readOnly: b
                     <Icon name="edit_note" /> Add note
                   </button>
                   {r.desmaLearn && !mayUse(r.desmaLearn, "whatsapp") ? (
-                    <NotAgreed channel="whatsapp" allowed={r.desmaLearn} />
+                    <NotAgreed channel="whatsapp" allowed={r.desmaLearn.allowed} />
                   ) : r.phone && (
                     <button
                       type="button"

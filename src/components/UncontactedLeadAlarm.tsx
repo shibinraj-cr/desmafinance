@@ -28,7 +28,7 @@ import {
   type UncontactedSnapshot,
 } from "@/lib/crm-uncontacted-alarm";
 import { subscribeAttention } from "./crm-attention-feed";
-import { CallRuleHint, NotAgreed, mayUse } from "./crm/DesmaLearnContact";
+import { CallRuleHint, NotAgreed, callRuleApplies, mayUse } from "./crm/DesmaLearnContact";
 
 
 function since(iso: string, now: number): string {
@@ -229,7 +229,7 @@ export function UncontactedLeadAlarm({ userId, scope }: { userId: string; scope:
                 </p>
               </div>
               {lead.desmaLearn && !mayUse(lead.desmaLearn, "call") ? (
-                <NotAgreed channel="call" allowed={lead.desmaLearn} />
+                <NotAgreed channel="call" allowed={lead.desmaLearn.allowed} />
               ) : lead.phone ? (
                 <span className="shrink-0 inline-flex flex-col items-end gap-[2px]">
                   <a
@@ -241,7 +241,7 @@ export function UncontactedLeadAlarm({ userId, scope }: { userId: string; scope:
                     </span>
                     {lead.phone}
                   </a>
-                  {lead.desmaLearn && <CallRuleHint />}
+                  {callRuleApplies(lead.desmaLearn) && <CallRuleHint />}
                 </span>
               ) : null}
             </li>

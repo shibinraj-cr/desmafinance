@@ -131,14 +131,37 @@ describe("GET /api/crm/leads/[id]", () => {
     db.desmaLearnLearner.findMany.mockResolvedValueOnce([learner]).mockResolvedValueOnce([learner]);
     const mobile = await (await GET(new Request("http://local/api/crm/leads/lead1", { headers: { authorization: "Bearer app-token" } }), { params })).json();
     expect(mobile.lead).toEqual({ id: "lead1", phoneE164: null });
-    expect(mobile.desmaLearn).toEqual(["call"]);
+    expect(mobile.desmaLearn).toEqual({ allowed: ["call"], phoneInvolved: true });
     // The web (a session cookie, no bearer token) still gets it.
     const web = await (await GET(req(), { params })).json();
     expect(web.lead).toEqual({ id: "lead1", phoneE164: phone });
-    expect(web.desmaLearn).toEqual(["call"]);
+    expect(web.desmaLearn).toEqual({ allowed: ["call"], phoneInvolved: true });
     // Any other lead is unchanged for the app.
     const other = await (await GET(new Request("http://local/api/crm/leads/lead1", { headers: { authorization: "Bearer app-token" } }), { params })).json();
     expect(other.lead).toEqual({ id: "lead1", phoneE164: phone });
     expect(other.desmaLearn).toBeNull();
+  });
+
+  it("keeps the number for the mobile app when the lead only shares a learner's address", async () => {
+    const phone = "+919000000008";
+    db.lead.findUnique.mockResolvedValue({ ...leadIn("new"), phoneE164: phone, email: "learner@example.com" });
+    // The learner is on another lead, with another number; this lead has their address only.
+    const learner = {
+      id: "learner-1",
+      leadId: "lead-own",
+      channels: ["call", "email"],
+      stoppedChannels: [],
+      deniedChannels: [],
+      phoneE164: "+919000000001",
+      emailKey: "learner@example.com",
+      sharedPhoneE164: null,
+      sharedEmailKey: null,
+      purposes: ["counsellor-call"],
+      lead: { externalKey: "desma-learn:learner-1", phoneE164: "+919000000001", altPhoneE164: null, emailKey: "learner@example.com" },
+    };
+    db.desmaLearnLearner.findMany.mockResolvedValueOnce([learner]);
+    const mobile = await (await GET(new Request("http://local/api/crm/leads/lead1", { headers: { authorization: "Bearer app-token" } }), { params })).json();
+    expect(mobile.lead).toEqual({ id: "lead1", phoneE164: phone });
+    expect(mobile.desmaLearn).toEqual({ allowed: ["whatsapp", "call", "email"], phoneInvolved: false });
   });
 });

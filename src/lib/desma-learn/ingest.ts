@@ -38,7 +38,10 @@ import {
   contactNowLine,
   grantedSummary,
   nextDenied,
+  overtakenStopNote,
   planStamps,
+  readStopsHere,
+  settleStopsHere,
   stopsStillPending,
   usableChannels,
   withdrawnSummary,
@@ -58,6 +61,7 @@ import {
   type DesmaLearnEvent,
   type LeadRequestedData,
 } from "./events";
+import { enqueueWithdrawal } from "./outbox";
 
 export const CONSENT_ACTIVITY = "CONSENT_CHANGED" as const;
 export const FALLBACK_LEAD_NAME = "DESMA LEARN learner";
@@ -88,6 +92,7 @@ const LEARNER_SELECT = {
   stoppedChannels: true,
   heldChannels: true,
   deniedChannels: true,
+  stoppedHereAt: true,
   phoneE164: true,
   lead: { select: LEAD_SELECT },
 } satisfies Prisma.DesmaLearnLearnerSelect;
@@ -237,7 +242,9 @@ async function apply(
     if (data.consent && ageRule(data.consent) === "refused") return refuse(tx, envelope, learner, now);
 
     const reported = data.channels;
-    const { stopped } = nextChannels(learner, reported);
+    // An unreadable change settles nothing: it stops everything by itself.
+    const here = data.consent ? await settleHere(tx, learner, reported, data.consent) : null;
+    const { stopped } = nextChannels(learner, reported, here?.overtaken);
     // An unreadable change leaves what was withdrawn as it was: it stops
     // everything by itself (no channel reported), until the next one.
     const denied = data.consent
@@ -254,11 +261,13 @@ async function apply(
         stoppedChannels: stopped,
         deniedChannels: denied,
         heldChannels: held,
+        ...(here?.data ?? {}),
         ...(data.consent ? { ...contactFields(data.contact), ...consentFields(data.consent, envelope.occurredAt) } : {}),
       },
     });
     if (learner.lead) {
-      await timeline(tx, learner.lead.id, data.consent ? changedSummary(usable, data.changedChannels) : unreadableSummary(usable), {
+      const summary = data.consent ? changedSummary(usable, data.changedChannels) + (here?.note ?? "") : unreadableSummary(usable);
+      await timeline(tx, learner.lead.id, summary, {
         event: envelope.type,
         sequence: envelope.sequence,
         channels: reported,
@@ -272,7 +281,8 @@ async function apply(
 
   // consent.withdrawn
   const reported = data.remainingChannels;
-  const { stopped } = nextChannels(learner, reported);
+  const here = reported.length ? await settleHere(tx, learner, reported, data.consent) : null;
+  const { stopped } = nextChannels(learner, reported, here?.overtaken);
   const denied = nextDenied({ denied: learner.deniedChannels, previous: learner.channels, reported, withdrawn: data.withdrawnChannels });
   const usable = usableChannels({ channels: reported, stoppedChannels: stopped, deniedChannels: denied }, own);
   const held = await syncStamps(tx, learner.lead, usable, learner.heldChannels, now);
@@ -285,12 +295,13 @@ async function apply(
       stoppedChannels: stopped,
       deniedChannels: denied,
       heldChannels: held,
+      ...(here?.data ?? {}),
       withdrawnAt: withdrawal ? new Date(withdrawal.at) : envelope.occurredAt,
       ...(data.consent ? { consent: data.consent as unknown as Prisma.InputJsonValue } : {}),
     },
   });
   if (learner.lead) {
-    await timeline(tx, learner.lead.id, withdrawnSummary(data.withdrawnChannels, data.via, usable, data.readAsAll), {
+    await timeline(tx, learner.lead.id, withdrawnSummary(data.withdrawnChannels, data.via, usable, data.readAsAll) + (here?.note ?? ""), {
       event: envelope.type,
       sequence: envelope.sequence,
       withdrawnChannels: data.withdrawnChannels,
@@ -380,10 +391,15 @@ async function applyLeadRequested(
     const own = isOwnLead(learner);
     if (own) await applyContact(tx, learner.lead, contact, { name: data.name });
     const fresh = await tx.lead.findUniqueOrThrow({ where: { id: learner.lead.id }, select: LEAD_SELECT });
-    const usable = usableChannels({ channels: reported, stoppedChannels: stopped, deniedChannels: denied }, own);
+    const here = await settleHere(tx, learner, reported, data.consent);
+    const stoppedNow = CHANNELS.filter((c) => stopped.includes(c) || here.overtaken.includes(c));
+    const usable = usableChannels({ channels: reported, stoppedChannels: stoppedNow, deniedChannels: denied }, own);
     const held = await syncStamps(tx, fresh, usable, learner.heldChannels, now);
-    await tx.desmaLearnLearner.update({ where: { id: learner.id }, data: { ...learnerData, heldChannels: held } });
-    await timeline(tx, fresh.id, grantedSummary(usable, learnerData.noticeVersion) + note, grantMeta(envelope, data, usable));
+    await tx.desmaLearnLearner.update({
+      where: { id: learner.id },
+      data: { ...learnerData, stoppedChannels: stoppedNow, ...(here.data ?? {}), heldChannels: held },
+    });
+    await timeline(tx, fresh.id, grantedSummary(usable, learnerData.noticeVersion) + note + here.note, grantMeta(envelope, data, usable));
     return { outcome: "applied", leadId: fresh.id, createdLead: false, after: { kind: "re_inquiry", leadId: fresh.id, occurredAt: envelope.occurredAt } };
   }
 
@@ -508,10 +524,56 @@ function isOwnLead(learner: Pick<LearnerRow, "id" | "lead">): boolean {
   return !learner.lead || learner.lead.externalKey === leadExternalKey(learner.id);
 }
 
-/** The allowed channels once DESMA LEARN reports `reported`, and which of DesGro's own stops still stand. */
-function nextChannels(learner: Pick<LearnerRow, "stoppedChannels">, reported: readonly Channel[]): { allowed: Channel[]; stopped: Channel[] } {
-  const stopped = stopsStillPending(learner.stoppedChannels, reported);
+/**
+ * The allowed channels once DESMA LEARN reports `reported`, and which of
+ * DesGro's own stops still stand: the pending ones, and any stop made here on
+ * a channel the learner had not ticked that an older grant reached late
+ * (`overtaken`, settleHere).
+ */
+function nextChannels(
+  learner: Pick<LearnerRow, "stoppedChannels">,
+  reported: readonly Channel[],
+  overtaken: readonly Channel[] = [],
+): { allowed: Channel[]; stopped: Channel[] } {
+  const pending = stopsStillPending(learner.stoppedChannels, reported);
+  const stopped = CHANNELS.filter((c) => pending.includes(c) || overtaken.includes(c));
   return { allowed: allowedChannels({ channels: reported, stoppedChannels: stopped }), stopped };
+}
+
+/**
+ * DesGro's stops of channels the learner had not ticked, on a matched lead,
+ * against what this event reports (consent.ts, settleStopsHere). A stop an
+ * older grant reached late stays in force as one of DesGro's own stops, and
+ * DESMA LEARN is told of it now, as it would have been had the grant arrived
+ * first (not again when that stop was already sent to it as "all"). `data`
+ * is what to store, when anything changed.
+ */
+async function settleHere(
+  tx: Prisma.TransactionClient,
+  learner: Pick<LearnerRow, "id" | "leadId" | "stoppedHereAt">,
+  reported: readonly Channel[],
+  consent: ConsentRecord | null,
+): Promise<{ overtaken: Channel[]; data: { stoppedHereAt: Prisma.InputJsonValue } | null; note: string }> {
+  const stops = readStopsHere(learner.stoppedHereAt);
+  const settled = settleStopsHere({ stops, reported, consent });
+  if (settled.lifted.length === 0 && settled.overtaken.length === 0) return { overtaken: [], data: null, note: "" };
+  for (const c of settled.overtaken) {
+    const s = stops[c]!;
+    if (s.sentAll) continue;
+    await enqueueWithdrawal(tx, {
+      learnerId: learner.id,
+      leadId: learner.leadId,
+      channels: [c],
+      reason: s.reason,
+      requestedById: null,
+      now: s.at ? new Date(s.at) : new Date(),
+    });
+  }
+  return {
+    overtaken: settled.overtaken,
+    data: { stoppedHereAt: settled.stops as Prisma.InputJsonValue },
+    note: settled.overtaken.length ? ` ${overtakenStopNote(settled.overtaken)}` : "",
+  };
 }
 
 /** The learner's own contact details, as last sent (a missing one keeps the last known). */

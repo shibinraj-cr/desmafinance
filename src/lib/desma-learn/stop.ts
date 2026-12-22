@@ -18,12 +18,16 @@
  * too: it goes on `deniedChannels` at once, as a withdrawal would, and stays
  * there until the learner gives that channel in DESMA LEARN. DESMA LEARN has
  * nothing to withdraw for it, so it is not told about that channel (a "stop
- * all" is still sent as "all").
+ * all" is still sent as "all"). Because DESMA LEARN never hears of it, when
+ * it was made is kept (`stoppedHereAt`): only a grant made after it lifts it,
+ * and an older grant that reaches DesGro late leaves it in force and has
+ * DESMA LEARN told then (consent.ts, settleStopsHere; ingest.ts).
  */
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../prisma";
 import { logger } from "../logger";
 import { safeError } from "./log";
-import { allowedChannels, channelGrantedAt, planStamps, stoppedSummary, usableChannels } from "./consent";
+import { allowedChannels, channelGrantedAt, planStamps, readStopsHere, stoppedSummary, usableChannels } from "./consent";
 import { CHANNELS, leadExternalKey, readConsent, type Channel } from "./events";
 import { attemptWithdrawal, enqueueWithdrawal, type WithdrawalReason } from "./outbox";
 
@@ -46,6 +50,8 @@ export async function stopDesmaLearnContact(input: {
   channels: readonly Channel[] | "all";
   reason: WithdrawalReason;
   actorId: string | null;
+  /** A WhatsApp STOP: the number that sent it. */
+  fromPhoneE164?: string | null;
   now?: Date;
 }): Promise<StopResult | null> {
   const now = input.now ?? new Date();
@@ -64,6 +70,8 @@ export async function stopDesmaLearnContact(input: {
           stoppedChannels: true,
           deniedChannels: true,
           heldChannels: true,
+          stoppedHereAt: true,
+          phoneE164: true,
           lead: { select: { id: true, externalKey: true, whatsappOptedOutAt: true, emailOptedOutAt: true } },
         },
       });
@@ -80,17 +88,37 @@ export async function stopDesmaLearnContact(input: {
       const stoppedChannels = CHANNELS.filter((c) => learner.stoppedChannels.includes(c) || told.includes(c));
       const deniedChannels = CHANNELS.filter((c) => learner.deniedChannels.includes(c) || heldHere.includes(c));
       const allowed = usableChannels({ channels: learner.channels, stoppedChannels, deniedChannels }, own);
+      // When each channel held here was stopped: DESMA LEARN is not told of
+      // it, so only a grant made after this lifts it (consent.ts, settleStopsHere).
+      const stopsHere = readStopsHere(learner.stoppedHereAt);
+      const sentAll = input.channels === "all" && told.length > 0;
+      for (const c of heldHere) stopsHere[c] = { at: now.toISOString(), reason: input.reason, sentAll };
       let held = CHANNELS.filter((c) => learner.heldChannels.includes(c));
       if (learner.lead) {
         const plan = planStamps({ usable: allowed, held, lead: learner.lead, now });
         if (Object.keys(plan.data).length > 0) await tx.lead.update({ where: { id: learner.lead.id }, data: plan.data });
         held = plan.held;
-        // The STOP itself stamped the number a moment ago (wa/mirror.ts). The
-        // learner's own later "yes" to WhatsApp in DESMA LEARN is a fresh
-        // consent that may lift it, so the hand-off takes that stamp over.
-        if (input.reason === "whatsapp-stop" && !held.includes("whatsapp")) held = CHANNELS.filter((c) => held.includes(c) || c === "whatsapp");
+        // The STOP itself stamped the number a moment ago (wa/mirror.ts). When
+        // it came from the learner (their own lead, or the number they gave
+        // DESMA LEARN), their own later "yes" to WhatsApp there is a fresh
+        // consent that may lift it, so the hand-off takes that stamp over. A
+        // STOP from another number on a matched lead (a family number) is
+        // that number's own opt-out: a grant in DESMA LEARN covers only the
+        // learner's own number, so the stamp stays the mirror's, never lifted.
+        const fromLearner = own || (!!input.fromPhoneE164 && input.fromPhoneE164 === learner.phoneE164);
+        if (input.reason === "whatsapp-stop" && fromLearner && !held.includes("whatsapp")) {
+          held = CHANNELS.filter((c) => held.includes(c) || c === "whatsapp");
+        }
       }
-      await tx.desmaLearnLearner.update({ where: { id: learner.id }, data: { stoppedChannels, deniedChannels, heldChannels: held } });
+      await tx.desmaLearnLearner.update({
+        where: { id: learner.id },
+        data: {
+          stoppedChannels,
+          deniedChannels,
+          heldChannels: held,
+          ...(heldHere.length ? { stoppedHereAt: stopsHere as Prisma.InputJsonValue } : {}),
+        },
+      });
 
       // Every channel at once is sent as "all", as the app's contract allows.
       const withdrawal =
@@ -172,7 +200,14 @@ export async function recordWhatsAppStop(phoneE164: string, occurredAt: Date): P
       if (!usableChannels(l, own).includes("whatsapp")) continue;
       const grantedAt = channelGrantedAt(readConsent(l.consent), "whatsapp");
       if (grantedAt && grantedAt.getTime() > occurredAt.getTime()) continue;
-      const r = await stopDesmaLearnContact({ leadId: l.leadId, channels: ["whatsapp"], reason: "whatsapp-stop", actorId: null, now: occurredAt });
+      const r = await stopDesmaLearnContact({
+        leadId: l.leadId,
+        channels: ["whatsapp"],
+        reason: "whatsapp-stop",
+        actorId: null,
+        fromPhoneE164: phoneE164,
+        now: occurredAt,
+      });
       if (r?.stopped.length) stopped++;
     }
     return stopped;

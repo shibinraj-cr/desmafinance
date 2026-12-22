@@ -23,7 +23,7 @@ import { MISSED_RECHECK_DAYS, evaluateAssignments, loadContactEvents } from "./c
 import { getHandoverAccess, listHandovers, type HandoverRow } from "./crm-handover-data";
 import { OPEN_HANDOVER_STATUSES } from "./crm-handover";
 import { desmaLearnRules } from "./desma-learn/guards";
-import type { Channel } from "./desma-learn/events";
+import type { ContactRule } from "./desma-learn/guards";
 import {
   buildLeadReport,
   leadReportShareText,
@@ -206,7 +206,7 @@ export type QueueItem = {
   status: "pending" | "missed";
   halves: ContactHalves;
   /** A DESMA LEARN learner: the only channels that may be used (no Call or WhatsApp button otherwise). Null for any other lead. */
-  desmaLearn: Channel[] | null;
+  desmaLearn: ContactRule | null;
 };
 
 /**
@@ -239,7 +239,7 @@ export async function contactQueue(userId: string, now: Date = new Date()): Prom
   });
   const [events, rules] = await Promise.all([
     loadContactEvents(rows),
-    rows.length ? desmaLearnRules(rows.map((r) => ({ id: r.leadId, phoneE164: r.lead.phoneE164 }))) : Promise.resolve({} as Record<string, Channel[]>),
+    rows.length ? desmaLearnRules(rows.map((r) => ({ id: r.leadId, phoneE164: r.lead.phoneE164 }))) : Promise.resolve({} as Record<string, ContactRule>),
   ]);
   return rows.map((r) => ({
     assignmentId: r.id,

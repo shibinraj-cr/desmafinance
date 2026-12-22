@@ -21,7 +21,7 @@ import { LeadSearchPicker, type LeadPick } from "@/components/crm/LeadSearchPick
 import { listParam, applyFilterPatch } from "@/lib/filter-params";
 import { QualityPill } from "@/components/crm/LeadQualityPicker";
 import { LEAD_QUALITIES, QUALITY_UNRATED_BUCKETS, qualityBucket } from "@/lib/crm-lead-quality";
-import { CallRuleHint, NotAgreed, mayUse, type DesmaLearnContactRules } from "@/components/crm/DesmaLearnContact";
+import { CallRuleHint, NotAgreed, callRuleApplies, mayUse, type DesmaLearnContactRules } from "@/components/crm/DesmaLearnContact";
 
 // ── Shared prop shapes ──────────────────────────────────────────────────────
 export type StatusOpt = { id: string; code: string; label: string; kind: string; color: string | null };
@@ -1664,7 +1664,7 @@ export function LeadsTable({
                       <Td>
                         <div className="flex items-center justify-end gap-xs">
                           {rule && !mayUse(rule, "email") ? (
-                            <NotAgreed channel="email" allowed={rule} compact />
+                            <NotAgreed channel="email" allowed={rule.allowed} compact />
                           ) : (
                             <CommLink
                               href={lead.email ? `mailto:${lead.email}` : undefined}
@@ -1674,7 +1674,7 @@ export function LeadsTable({
                             />
                           )}
                           {rule && !mayUse(rule, "whatsapp") ? (
-                            <NotAgreed channel="whatsapp" allowed={rule} compact />
+                            <NotAgreed channel="whatsapp" allowed={rule.allowed} compact />
                           ) : (
                             <CommLink
                               href={lead.phoneE164 ? waLink(lead.phoneE164) : undefined}
@@ -1685,11 +1685,11 @@ export function LeadsTable({
                             />
                           )}
                           {rule && !mayUse(rule, "call") ? (
-                            <NotAgreed channel="call" allowed={rule} compact />
+                            <NotAgreed channel="call" allowed={rule.allowed} compact />
                           ) : (
                             <>
                               <CommLink href={lead.phone ? `tel:${lead.phone}` : undefined} icon="call" title="Call" />
-                              {rule && lead.phone && <CallRuleHint />}
+                              {callRuleApplies(rule) && lead.phone && <CallRuleHint />}
                             </>
                           )}
                           <Link

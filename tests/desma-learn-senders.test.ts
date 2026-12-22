@@ -64,7 +64,8 @@ vi.mock("@/lib/crm-notify", async (orig) => ({
 import { prisma } from "@/lib/prisma";
 import { parseEvent } from "@/lib/desma-learn/events";
 import { ingestDesmaLearnEvent } from "@/lib/desma-learn/ingest";
-import { recordWhatsAppStop } from "@/lib/desma-learn/stop";
+import { recordWhatsAppStop, stopDesmaLearnContact } from "@/lib/desma-learn/stop";
+import { stopConfirmMessage } from "@/lib/desma-learn/consent";
 import { sendWaMessage, sendWaVoiceNote } from "@/lib/wa/send";
 import { checkAutomatedSend } from "@/lib/wa/send-policy";
 import { skipReasonFor } from "@/lib/wa/broadcast";
@@ -84,7 +85,7 @@ import { forMobileApp, isMobileAppRequest } from "@/lib/desma-learn/mobile";
 import { ingestInboundMessage } from "@/lib/wa/mirror";
 import { EMAIL_OPTED_OUT_MESSAGE } from "@/lib/email-consent";
 import { rows, type FakeDb, type FakeRow } from "./helpers/desma-learn-db";
-import { EMAIL, LEARNER, NAME, PHONE, consentChanged, consentWithdrawn, leadRequested, type TestEvent } from "./helpers/desma-learn-events";
+import { EMAIL, LEARNER, NAME, PHONE, consentChanged, consentRecord, consentWithdrawn, leadRequested, type TestEvent } from "./helpers/desma-learn-events";
 
 const db = prisma as unknown as FakeDb;
 const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
@@ -216,14 +217,16 @@ describe("contact links on every list carry the learner's rule", () => {
     await learnerWith(["whatsapp"]);
     const own = lead();
     const other = db.seed("lead", { candidateName: "Other", phone: "+919000000007", phoneE164: "+919000000007", statusId: "stage-new" });
-    expect(await desmaLearnRules([own, other].map((l) => ({ id: l.id, phoneE164: l.phoneE164 as string })))).toEqual({ [own.id]: ["whatsapp"] });
+    expect(await desmaLearnRules([own, other].map((l) => ({ id: l.id, phoneE164: l.phoneE164 as string })))).toEqual({
+      [own.id]: { allowed: ["whatsapp"], phoneInvolved: true },
+    });
 
     await ingest(consentChanged({ sequence: 2, channels: ["whatsapp", "call"], changed: ["call"] }));
     await ingest(consentWithdrawn({ sequence: 3, withdrawn: ["whatsapp"], remaining: ["call"] }));
-    expect(await desmaLearnRules([{ id: own.id, phoneE164: PHONE }])).toEqual({ [own.id]: ["call"] });
+    expect(await desmaLearnRules([{ id: own.id, phoneE164: PHONE }])).toEqual({ [own.id]: { allowed: ["call"], phoneInvolved: true } });
     // Another lead holding the learner's number is held to it too.
     const dup = db.seed("lead", { candidateName: "Duplicate", phone: PHONE, phoneE164: PHONE, statusId: "stage-new" });
-    expect(await desmaLearnRules([{ id: dup.id, phoneE164: PHONE }])).toEqual({ [dup.id]: ["call"] });
+    expect(await desmaLearnRules([{ id: dup.id, phoneE164: PHONE }])).toEqual({ [dup.id]: { allowed: ["call"], phoneInvolved: true } });
   });
 
   it("the uncontacted-lead pop-up says which channels a learner allows, so it shows no Call for a WhatsApp-only one", async () => {
@@ -235,7 +238,7 @@ describe("contact links on every list carry the learner's rule", () => {
     const snap = await uncontactedLeadsFor("counsellor-1", "own");
     expect(snap.total).toBe(2);
     expect(snap.leads.map((l) => [l.candidateName, l.desmaLearn])).toEqual([
-      [NAME, ["whatsapp"]],
+      [NAME, { allowed: ["whatsapp"], phoneInvolved: true }],
       ["Other", null],
     ]);
   });
@@ -260,7 +263,7 @@ describe("the lead card and the lead itself", () => {
     db.seed("lead", { candidateName: "Meta enquiry", phone: PHONE, phoneE164: PHONE, statusId: "stage-new" });
     await ingest(leadRequested({ sequence: 1, channels: ["call"] }));
     const rule = await desmaLearnRule({ leadId: lead().id, phoneE164: PHONE });
-    expect(rule).toEqual({ allowed: ["whatsapp", "call", "email"], marketing: false });
+    expect(rule).toEqual({ allowed: ["whatsapp", "call", "email"], marketing: false, phoneInvolved: true });
     const card = await loadDesmaLearnCard(lead().id, rule!);
     expect(card).toMatchObject({
       matched: true,
@@ -471,6 +474,10 @@ describe("withdrawing through DesGro", () => {
     await ingest(consentWithdrawn({ sequence: 2, withdrawn: ["whatsapp"], remaining: ["email"], via: "crm" }));
     expect(rows(db, "desmaLearnLearner")[0]).toMatchObject({ channels: ["email"], stoppedChannels: [] });
     expect(rows(db, "lead")[0].whatsappOptedOutAt).toBeInstanceOf(Date);
+    // The STOP came from the learner's own number: their own later "yes" to WhatsApp lifts it.
+    await ingest(leadRequested({ sequence: 3, channels: ["whatsapp", "email"] }));
+    expect(rows(db, "lead")[0].whatsappOptedOutAt).toBeNull();
+    expect(await checkAutomatedSend({ phoneE164: PHONE, purpose: "service", quietHours: false })).toEqual({ ok: true });
   });
 
   it("leaves alone a learner who gave WhatsApp again after the STOP was sent (an old STOP redelivered late)", async () => {
@@ -579,9 +586,12 @@ describe("a learner matched to a lead already in the CRM", () => {
     expect(JSON.parse(String((fetchSpy.mock.calls[0] as unknown as [string, RequestInit])[1].body)).channels).toBe("all");
     await ingest(consentWithdrawn({ sequence: 2, withdrawn: ["call", "email"], remaining: [], via: "crm" }));
     expect((await ruleOf(lead())).allowed).toEqual([]);
-    // Only the learner gives a channel back, in DESMA LEARN.
-    await ingest(leadRequested({ sequence: 3, channels: ["whatsapp"] }));
+    // Only the learner gives a channel back, in DESMA LEARN (after the stop).
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await ingest(leadRequested({ sequence: 3, channels: ["whatsapp"], consent: consentRecord(["whatsapp"], { at: later }) }));
     expect((await ruleOf(lead())).allowed).toEqual(["whatsapp"]);
+    // DESMA LEARN was sent "all" at the time: nothing more to tell it.
+    expect(rows(db, "desmaLearnWithdrawal")).toHaveLength(1);
   });
 
   it("a Stop on a channel the learner never ticked holds it back here, and tells DESMA LEARN nothing", async () => {
@@ -632,7 +642,7 @@ describe("a learner matched to a lead already in the CRM", () => {
 
     // A consultant copies the learner's number onto the lead: it is still for calls only.
     Object.assign(rows(db, "lead")[0], { phone: PHONE, phoneE164: PHONE, altPhone: FAMILY, altPhoneE164: FAMILY });
-    expect(await desmaLearnRules([{ id: l.id, phoneE164: PHONE, email: EMAIL }])).toEqual({ [l.id]: ["call", "email"] });
+    expect(await desmaLearnRules([{ id: l.id, phoneE164: PHONE, email: EMAIL }])).toEqual({ [l.id]: { allowed: ["call", "email"], phoneInvolved: true } });
     const conv = conversationFor(lead());
     expect(await sendWaMessage({ conversationId: conv.id, sentById: "counsellor-1", body: "Hi" })).toMatchObject({ reason: "not_consented" });
     const res = await waStart(new Request("http://localhost/x", json({ template: "intro:en" })), ctx(l.id));
@@ -672,17 +682,143 @@ describe("a learner matched to a lead already in the CRM", () => {
     Object.assign(rows(db, "lead")[0], { email: EMAIL, emailKey: EMAIL });
     expect(await isEmailOptedOut(EMAIL)).toBe(true);
   });
+
+  it("a STOP from the lead's own number (not the learner's) stays that number's opt-out, whatever the learner later gives", async () => {
+    // The lead has a family number and the learner's address; the learner is matched by the address.
+    db.seed("lead", { candidateName: "Meta enquiry", phone: FAMILY, phoneE164: FAMILY, email: EMAIL, emailKey: EMAIL, statusId: "stage-new" });
+    await ingest(leadRequested({ sequence: 1, channels: ["call", "email"], contact: { call: PHONE, email: EMAIL } }));
+    // The family number replies STOP: the mirror stamps it (wa/mirror.ts), and WhatsApp is held back.
+    const at = new Date("2026-12-21T09:45:00.000Z");
+    rows(db, "lead")[0].whatsappOptedOutAt = at;
+    expect(await recordWhatsAppStop(FAMILY, at)).toBe(1);
+    expect(rows(db, "desmaLearnLearner")[0]).toMatchObject({ deniedChannels: ["whatsapp"], heldChannels: [] });
+    // Later the learner gives WhatsApp in DESMA LEARN, for their own number.
+    await ingest(
+      consentChanged({
+        sequence: 2,
+        channels: ["call", "email", "whatsapp"],
+        contact: { whatsapp: PHONE, call: PHONE, email: EMAIL },
+        changed: ["whatsapp"],
+        at: "2026-12-21T10:00:00.000Z",
+      }),
+    );
+    expect(rows(db, "desmaLearnLearner")[0]).toMatchObject({ deniedChannels: [], heldChannels: [] });
+    // The family number's own opt-out stands: that grant covers the learner's number only…
+    expect(lead().whatsappOptedOutAt).toEqual(at);
+    expect(await checkAutomatedSend({ phoneE164: FAMILY, purpose: "service", quietHours: false })).toEqual({ ok: false, reason: "opted_out" });
+    // …which may now have WhatsApp.
+    expect(await checkAutomatedSend({ phoneE164: PHONE, purpose: "service", quietHours: false })).toEqual({ ok: true });
+  });
+
+  it("a STOP from the learner's own DESMA LEARN number is theirs: a later grant there lifts it", async () => {
+    db.seed("lead", { candidateName: "Meta enquiry", phone: PHONE, phoneE164: PHONE, statusId: "stage-new" });
+    await ingest(leadRequested({ sequence: 1, channels: ["call"], contact: { call: PHONE } }));
+    const at = new Date("2026-12-21T09:45:00.000Z");
+    rows(db, "lead")[0].whatsappOptedOutAt = at;
+    expect(await recordWhatsAppStop(PHONE, at)).toBe(1);
+    expect(rows(db, "desmaLearnLearner")[0]).toMatchObject({ deniedChannels: ["whatsapp"], heldChannels: ["whatsapp"] });
+    await ingest(consentChanged({ sequence: 2, channels: ["call", "whatsapp"], changed: ["whatsapp"], at: "2026-12-21T10:00:00.000Z" }));
+    expect(lead().whatsappOptedOutAt).toBeNull();
+    expect(await checkAutomatedSend({ phoneE164: PHONE, purpose: "service", quietHours: false })).toEqual({ ok: true });
+  });
+
+  it("a stop on a usual-rules channel holds against an older grant that reaches DesGro late, and DESMA LEARN is told then", async () => {
+    db.seed("lead", { candidateName: "Meta enquiry", phone: PHONE, phoneE164: PHONE, statusId: "stage-new" });
+    await ingest(leadRequested({ sequence: 1, channels: ["call"] }));
+    const l = lead();
+    // 10:00 the learner ticks WhatsApp in DESMA LEARN, but the change is delayed.
+    const late = consentChanged({ sequence: 2, channels: ["call", "whatsapp"], changed: ["whatsapp"], at: "2026-12-21T10:00:00.000Z" });
+    // 10:30 a counsellor stops the usual-rules WhatsApp chip: as far as DesGro knows it was never ticked, so DESMA LEARN is not told.
+    await stopDesmaLearnContact({ leadId: l.id, channels: ["whatsapp"], reason: "counsellor-request", actorId: "counsellor-1", now: new Date("2026-12-21T10:30:00.000Z") });
+    expect(rows(db, "desmaLearnLearner")[0]).toMatchObject({
+      deniedChannels: ["whatsapp"],
+      stoppedHereAt: { whatsapp: { at: "2026-12-21T10:30:00.000Z", reason: "counsellor-request", sentAll: false } },
+    });
+    expect(rows(db, "desmaLearnWithdrawal")).toHaveLength(0);
+
+    // The 10:00 change arrives: WhatsApp stays stopped…
+    await ingest(late);
+    expect((await ruleOf(lead())).allowed).toEqual(["call", "email"]);
+    expect(rows(db, "desmaLearnLearner")[0]).toMatchObject({ stoppedChannels: ["whatsapp"], stoppedHereAt: {} });
+    expect(lead().whatsappOptedOutAt).toBeInstanceOf(Date);
+    const conv = conversationFor(lead());
+    expect(await sendWaMessage({ conversationId: conv.id, sentById: "counsellor-1", body: "Hi" })).toMatchObject({ reason: "not_consented" });
+    // …and, now that it is one the learner ticked, DESMA LEARN is told, as it would have been had the change come first.
+    const [w] = rows(db, "desmaLearnWithdrawal");
+    expect(w).toMatchObject({ learnerId: LEARNER, leadId: l.id, channels: ["whatsapp"], reason: "counsellor-request", status: "pending" });
+    expect(JSON.parse(String(w.body))).toEqual({ learnerId: LEARNER, channels: ["whatsapp"], reason: "counsellor-request", requestedAt: "2026-12-21T10:30:00.000Z" });
+    expect(String(rows(db, "leadActivity").at(-1)!.summary)).toContain("WhatsApp stays stopped: DesGro stopped it after the learner gave it in DESMA LEARN");
+
+    // DESMA LEARN confirms; then only a grant made after the stop gives WhatsApp back.
+    await ingest(consentWithdrawn({ sequence: 3, withdrawn: ["whatsapp"], remaining: ["call"], via: "crm" }));
+    expect((await ruleOf(lead())).allowed).toEqual(["call", "email"]);
+    await ingest(consentChanged({ sequence: 4, channels: ["call", "whatsapp"], changed: ["whatsapp"], at: "2026-12-21T11:00:00.000Z" }));
+    expect((await ruleOf(lead())).allowed).toEqual(["whatsapp", "call", "email"]);
+    expect(lead().whatsappOptedOutAt).toBeNull();
+  });
+
+  it("a grant made after such a stop gives the channel back, and DESMA LEARN is told nothing", async () => {
+    db.seed("lead", { candidateName: "Meta enquiry", phone: PHONE, phoneE164: PHONE, statusId: "stage-new" });
+    await ingest(leadRequested({ sequence: 1, channels: ["call"] }));
+    await stopDesmaLearnContact({ leadId: lead().id, channels: ["whatsapp"], reason: "counsellor-request", actorId: "counsellor-1", now: new Date("2026-12-21T10:00:00.000Z") });
+    await ingest(consentChanged({ sequence: 2, channels: ["call", "whatsapp"], changed: ["whatsapp"], at: "2026-12-21T10:30:00.000Z" }));
+    expect((await ruleOf(lead())).allowed).toEqual(["whatsapp", "call", "email"]);
+    expect(rows(db, "desmaLearnLearner")[0]).toMatchObject({ stoppedChannels: [], deniedChannels: [], stoppedHereAt: {} });
+    expect(rows(db, "desmaLearnWithdrawal")).toHaveLength(0);
+  });
+
+  it("the Stop confirmation says whether DESMA LEARN is told", () => {
+    // A channel the learner ticked.
+    expect(stopConfirmMessage("email", { agreed: ["call", "email"], usual: ["whatsapp"] })).toBe(
+      "Stop contact by Email? This takes effect at once. DESMA LEARN is told. Only the learner can give it back, in DESMA LEARN.",
+    );
+    // A "Not ticked (usual rules)" one.
+    expect(stopConfirmMessage("whatsapp", { agreed: ["call", "email"], usual: ["whatsapp"] })).toBe(
+      "Stop contact by WhatsApp? This takes effect at once. WhatsApp is stopped in DesGro only: the learner never ticked it in DESMA LEARN, so DESMA LEARN is not told, and it stays stopped until the learner gives it in DESMA LEARN.",
+    );
+    // Stop all, some of each.
+    expect(stopConfirmMessage("all", { agreed: ["call"], usual: ["whatsapp", "email"] })).toBe(
+      "Stop contact by every channel? This takes effect at once. DESMA LEARN is told about Phone call. Only the learner can give it back, in DESMA LEARN. WhatsApp and Email are stopped in DesGro only: the learner never ticked them in DESMA LEARN, so DESMA LEARN is not told, and they stay stopped until the learner gives them in DESMA LEARN.",
+    );
+    // Stop all with nothing ticked left: DesGro only.
+    expect(stopConfirmMessage("all", { agreed: [], usual: ["whatsapp", "email"] })).not.toContain("DESMA LEARN is told");
+    // Stop all on the learner's own lead: everything is told.
+    expect(stopConfirmMessage("all", { agreed: ["whatsapp", "email"], usual: [] })).toBe(
+      "Stop contact by every channel? This takes effect at once. DESMA LEARN is told. Only the learner can give them back, in DESMA LEARN.",
+    );
+  });
 });
 
 describe("matching a learner by address", () => {
+  it("a lead that only shares the learner's address keeps its own numbers: no calling rule, and DesGro Mobile still gets them", async () => {
+    await learnerWith(["whatsapp", "email"]);
+    const OTHER = "+919000000008";
+    const dup = db.seed("lead", { candidateName: "Duplicate", phone: OTHER, phoneE164: OTHER, email: EMAIL, emailKey: EMAIL, statusId: "stage-new" });
+    const rule = (await desmaLearnRule({ leadId: dup.id, phoneE164: OTHER, email: EMAIL }))!;
+    expect(rule).toEqual({ allowed: ["whatsapp", "call", "email"], marketing: false, phoneInvolved: false });
+    const row = { id: dup.id, phone: OTHER, phoneE164: OTHER, altPhone: null, altPhoneE164: null, email: EMAIL };
+    expect(forMobileApp(row, rule)).toEqual(row);
+    // Once the learner withdraws email, only the address is held back.
+    await ingest(consentWithdrawn({ sequence: 2, withdrawn: ["email"], remaining: ["whatsapp"] }));
+    const after = (await desmaLearnRule({ leadId: dup.id, phoneE164: OTHER, email: EMAIL }))!;
+    expect(after).toMatchObject({ allowed: ["whatsapp", "call"], phoneInvolved: false });
+    expect(forMobileApp(row, after)).toEqual({ ...row, email: null });
+    // The learner's own lead, and any lead with their number, are theirs to rule.
+    expect((await desmaLearnRule({ leadId: rows(db, "lead")[0].id, phoneE164: PHONE, email: EMAIL }))!.phoneInvolved).toBe(true);
+    expect((await desmaLearnRule({ phoneE164: PHONE }))!.phoneInvolved).toBe(true);
+  });
+
   it("a duplicate lead with the learner's address but another number has no Email link once email is withdrawn", async () => {
     await learnerWith(["whatsapp", "email"]);
     const dup = db.seed("lead", { candidateName: "Duplicate", phone: "+919000000008", phoneE164: "+919000000008", email: EMAIL, emailKey: EMAIL, statusId: "stage-new" });
     // Before: the learner allows email, and the other number is not theirs to rule.
-    expect(await desmaLearnRules([{ id: dup.id, phoneE164: "+919000000008", email: EMAIL }])).toEqual({ [dup.id]: ["whatsapp", "call", "email"] });
+    // Matched by the address only: its number is not the learner's (no calling rule, numbers kept for the app).
+    expect(await desmaLearnRules([{ id: dup.id, phoneE164: "+919000000008", email: EMAIL }])).toEqual({
+      [dup.id]: { allowed: ["whatsapp", "call", "email"], phoneInvolved: false },
+    });
     await ingest(consentWithdrawn({ sequence: 2, withdrawn: ["email"], remaining: ["whatsapp"] }));
     expect(await desmaLearnRules([{ id: dup.id, phoneE164: "+919000000008", email: ` ${EMAIL.toUpperCase()} ` }])).toEqual({
-      [dup.id]: ["whatsapp", "call"],
+      [dup.id]: { allowed: ["whatsapp", "call"], phoneInvolved: false },
     });
   });
 });
@@ -705,15 +841,15 @@ describe("no marketing email for a counsellor call", () => {
 
   it("the lead's rule says whether marketing is allowed (the referral WhatsApp share is hidden without it)", async () => {
     const l = await learnerWith(["whatsapp"]);
-    expect(await desmaLearnRule({ leadId: l.id, phoneE164: PHONE })).toEqual({ allowed: ["whatsapp"], marketing: false });
+    expect(await desmaLearnRule({ leadId: l.id, phoneE164: PHONE })).toEqual({ allowed: ["whatsapp"], marketing: false, phoneInvolved: true });
   });
 });
 
 describe("DesGro Mobile", () => {
   it("gets a DESMA LEARN lead without its numbers, and without the address unless email may be used", () => {
     const row = { id: "l1", candidateName: "x", phone: PHONE, phoneE164: PHONE, altPhone: null, altPhoneE164: null, email: EMAIL };
-    expect(forMobileApp(row, ["call", "email"])).toEqual({ ...row, phone: null, phoneE164: null, email: EMAIL });
-    expect(forMobileApp(row, ["whatsapp"])).toEqual({ ...row, phone: null, phoneE164: null, email: null });
+    expect(forMobileApp(row, { allowed: ["call", "email"], phoneInvolved: true })).toEqual({ ...row, phone: null, phoneE164: null, email: EMAIL });
+    expect(forMobileApp(row, { allowed: ["whatsapp"], phoneInvolved: true })).toEqual({ ...row, phone: null, phoneE164: null, email: null });
     // Any other lead is unchanged.
     expect(forMobileApp(row, null)).toBe(row);
     expect(isMobileAppRequest(new Request("http://localhost/x", { headers: { authorization: "Bearer abc" } }))).toBe(true);

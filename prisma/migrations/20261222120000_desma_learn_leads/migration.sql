@@ -20,6 +20,7 @@ CREATE TABLE "DesmaLearnLearner" (
     "stoppedChannels" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "heldChannels" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "deniedChannels" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "stoppedHereAt" JSONB,
     "name" TEXT,
     "phoneE164" TEXT,
     "email" TEXT,

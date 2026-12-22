@@ -3408,10 +3408,19 @@ model DesmaLearnLearner {
   /// did not set (the candidate's own STOP on an older lead) is never lifted.
   heldChannels     String[]  @default([])
   /// Channels the learner withdrew (in DESMA LEARN, or through a DesGro stop
-  /// DESMA LEARN confirmed) and has not given again. On a lead the learner was
-  /// matched to, only these are held back: a channel merely not ticked in
-  /// DESMA LEARN leaves the person's existing relationship alone.
+  /// DESMA LEARN confirmed), or that DesGro stopped on a matched lead without
+  /// the learner having ticked them (stoppedHereAt), and not given since. On a
+  /// lead the learner was matched to, only these are held back: a channel
+  /// merely not ticked in DESMA LEARN leaves the person's existing
+  /// relationship alone.
   deniedChannels   String[]  @default([])
+  /// On a lead the learner was matched to: DesGro's own stops of a channel the
+  /// learner had not ticked in DESMA LEARN (held back on deniedChannels, and
+  /// never sent to DESMA LEARN), as { <channel>: { at, reason, sentAll } }. A
+  /// grant lifts such a stop only when it was made after it; an older grant
+  /// that arrives late leaves it in force, as one of DesGro's own stops, and
+  /// DESMA LEARN is told then (consent.ts, settleStopsHere).
+  stoppedHereAt    Json?
   /// The learner's name and contact details as DESMA LEARN last sent them (the
   /// consented number for WhatsApp and call, and the address). Kept so the lead
   /// page can show them, and so the guards know the learner's number even when

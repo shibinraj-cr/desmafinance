@@ -58,8 +58,9 @@ export const GET = withApiHandler(async (req: Request) => {
     prisma.lead.count({ where }),
   ]);
 
-  // `desmaLearn`: lead id → the only channels that may be used, for the DESMA
-  // LEARN learners on this page (src/lib/desma-learn/guards.ts). DesGro Mobile
+  // `desmaLearn`: lead id → the only channels that may be used, and whether a
+  // learner is involved through the lead or its number, for the DESMA LEARN
+  // learners on this page (src/lib/desma-learn/guards.ts). DesGro Mobile
   // does not honour it yet, so it gets their leads without the contact
   // details it would misuse (src/lib/desma-learn/mobile.ts).
   const desmaLearn = await desmaLearnRules(rows);

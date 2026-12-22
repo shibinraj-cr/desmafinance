@@ -14,8 +14,8 @@ import { DayNav, ReportForm } from "../report/client";
 import { IncentiveCard } from "@/components/crm/IncentiveCard";
 import { getIncentiveCard } from "@/lib/crm-incentive-data";
 import { todayIst } from "@/lib/lead-pulse-dates";
-import { CallRuleHint, NotAgreed, mayUse } from "@/components/crm/DesmaLearnContact";
-import type { Channel } from "@/lib/desma-learn/events";
+import { CallRuleHint, NotAgreed, callRuleApplies, mayUse } from "@/components/crm/DesmaLearnContact";
+import type { ContactRule } from "@/lib/desma-learn/guards";
 
 export const dynamic = "force-dynamic";
 
@@ -52,15 +52,15 @@ function LeadName({ id, name }: { id: string | null; name: string }) {
   );
 }
 
-/** `desmaLearn`: a DESMA LEARN learner's usable channels (no link unless they agreed to calls), else null. */
-function CallButton({ phone, desmaLearn }: { phone: string | null; desmaLearn: Channel[] | null }) {
-  if (desmaLearn && !mayUse(desmaLearn, "call")) return <NotAgreed channel="call" allowed={desmaLearn} />;
+/** `desmaLearn`: a DESMA LEARN learner's rule (no link unless they agreed to calls), else null. */
+function CallButton({ phone, desmaLearn }: { phone: string | null; desmaLearn: ContactRule | null }) {
+  if (desmaLearn && !mayUse(desmaLearn, "call")) return <NotAgreed channel="call" allowed={desmaLearn.allowed} />;
   return phone ? (
     <span className="inline-flex items-center gap-xs">
       <a href={`tel:${phone}`} className={btnCls}>
         <Icon name="call" /> Call
       </a>
-      {desmaLearn && <CallRuleHint />}
+      {callRuleApplies(desmaLearn) && <CallRuleHint />}
     </span>
   ) : null;
 }

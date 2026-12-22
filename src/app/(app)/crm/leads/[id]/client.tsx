@@ -25,6 +25,7 @@ import type { EnrollmentDTO } from "@/lib/crm-enrollment";
 import type { DesmaLearnCardDTO } from "@/lib/desma-learn/card";
 import type { DesmaLearnRule } from "@/lib/desma-learn/guards";
 import { CHANNEL_LABEL, CHANNELS, channelList, type Channel } from "@/lib/desma-learn/events";
+import { stopConfirmMessage } from "@/lib/desma-learn/consent";
 import { CallRuleNote, notAgreedTitle } from "@/components/crm/DesmaLearnContact";
 import { ENROLLMENT_STATUS_LABEL, MIN_FIRST_PAYMENT } from "@/lib/crm-enroll-confirm";
 import { formatEnrollDate } from "@/lib/crm-enroll-date";
@@ -628,7 +629,9 @@ export function LeadDetail({
       {comm === "call" && (
         <CallModal
           lead={lead}
-          desmaLearn={contactRule ? contactRule.allowed : null}
+          // Only a learner involved through the lead or its number rules its
+          // calls: a lead that just shares a learner's address calls as usual.
+          desmaLearn={contactRule?.phoneInvolved ? contactRule.allowed : null}
           subStatuses={masters.subStatuses}
           onClose={() => setComm(null)}
           onQualityRequired={requireQuality}
@@ -2614,7 +2617,8 @@ function humanizeSlug(v: string | null): string | null {
 /**
  * Where a DESMA LEARN lead came from and what the learner agreed to. The
  * channels shown here are the only ones that may be used; "Stop contact" ends
- * one (or all) at once and tells DESMA LEARN. Coverage is how many questions
+ * one (or all) at once, and tells DESMA LEARN about the ones the learner
+ * ticked there (a usual-rules channel is stopped in DesGro only). Coverage is how many questions
  * were answered per area — never a score or a prediction.
  */
 function DesmaLearnCard({ leadId, data, canEdit }: { leadId: string; data: DesmaLearnCardDTO; canEdit: boolean }) {
@@ -2622,9 +2626,14 @@ function DesmaLearnCard({ leadId, data, canEdit }: { leadId: string; data: Desma
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Worded by what the stop does: a channel the learner ticked is withdrawn in
+  // DESMA LEARN too; a "Not ticked (usual rules)" one is stopped here only.
+  const usualChannels = CHANNELS.filter(
+    (c) => !data.allowed.includes(c) && !data.stopped.includes(c) && !data.stoppedHere.includes(c) && !data.withdrawn.includes(c) && data.usable.includes(c),
+  );
+
   async function stop(channel: Channel | "all") {
-    const what = channel === "all" ? "every channel" : CHANNEL_LABEL[channel];
-    if (!confirm(`Stop contact by ${what}? This takes effect at once and DESMA LEARN is told. Only the learner can give it back, in DESMA LEARN.`)) return;
+    if (!confirm(stopConfirmMessage(channel, { agreed: data.allowed, usual: usualChannels }))) return;
     setBusy(channel);
     setError(null);
     const res = await fetch(`/api/crm/leads/${leadId}/desma-learn/stop`, {
@@ -2647,7 +2656,7 @@ function DesmaLearnCard({ leadId, data, canEdit }: { leadId: string; data: Desma
     const withdrawn = data.withdrawn.includes(c);
     // On a lead that was already in the CRM, a channel the learner did not tick
     // keeps the lead's usual rules: only a withdrawal or a stop takes it away.
-    const usual = !allowed && !stopped && !withdrawn && data.usable.includes(c);
+    const usual = usualChannels.includes(c);
     const state = allowed ? "Agreed" : stopped ? "Stopped" : withdrawn ? "Withdrawn" : usual ? "Not ticked (usual rules)" : "Not ticked";
     const cls = allowed
       ? "bg-emerald-50 text-emerald-800 border-emerald-200"
@@ -2810,7 +2819,12 @@ function ReferralCard({
   lead: LeadRow;
   referral: LeadReferralDTO;
   canSwitch: boolean;
-  /** A DESMA LEARN learner on this lead (guards.ts): no WhatsApp share to them unless they agreed to WhatsApp and to marketing. */
+  /**
+   * A DESMA LEARN learner on this lead (guards.ts): when one is involved
+   * through the lead or its number, no WhatsApp share to it unless they agreed
+   * to WhatsApp and to marketing. A lead that only shares a learner's address
+   * shares as usual: its number is not the learner's.
+   */
   contactRule?: DesmaLearnRule | null;
 }) {
   const router = useRouter();
@@ -2888,7 +2902,7 @@ function ReferralCard({
               </span>
               {copied === "message" ? "Copied" : "Copy message"}
             </button>
-            {contactRule && (!contactRule.allowed.includes("whatsapp") || !contactRule.marketing) ? (
+            {contactRule?.phoneInvolved && (!contactRule.allowed.includes("whatsapp") || !contactRule.marketing) ? (
               // The referral message is marketing, and a DESMA LEARN learner
               // agreed only to a counsellor call (and perhaps not to WhatsApp).
               <span

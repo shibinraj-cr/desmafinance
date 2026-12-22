@@ -20,7 +20,7 @@ import { uncontactedLeadsFor } from "./crm-uncontacted-leads";
 import { qualityRemindersFor } from "./crm-lead-quality-data";
 import { startOfLocalDay, startOfNextLocalDay } from "./crm-team";
 import { desmaLearnRules } from "./desma-learn/guards";
-import type { Channel } from "./desma-learn/events";
+import type { ContactRule } from "./desma-learn/guards";
 
 const LIST_LIMIT = 50;
 const HOUR_MS = 3_600_000;
@@ -43,8 +43,8 @@ export type MyDayTask = {
   subject: string;
   dueAt: string;
   overdue: boolean;
-  /** A DESMA LEARN learner: the only channels that may be used (no Call unless "call" is here). Null otherwise. */
-  desmaLearn: Channel[] | null;
+  /** A DESMA LEARN learner's rule: the only channels that may be used (no Call unless "call" is allowed). Null otherwise. */
+  desmaLearn: ContactRule | null;
 };
 
 export type MyDayLead = {
@@ -54,7 +54,7 @@ export type MyDayLead = {
   since: string;
   detail: string | null;
   /** As MyDayTask.desmaLearn. */
-  desmaLearn: Channel[] | null;
+  desmaLearn: ContactRule | null;
 };
 
 export type MyDay = {

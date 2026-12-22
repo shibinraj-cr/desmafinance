@@ -193,9 +193,14 @@ lead's.
 | Bulk email | the email stamp, and the learner's purpose (below): counted as "DESMA LEARN: no consent to email, or to marketing" |
 | Lead page **Email** | the email stamp, and the learner's channels |
 | Lead page **WhatsApp** (wa.me), Inbox reply, voice note, start a chat | the learner's channels (`not_consented`, 403); on the learner's own lead, only their current DESMA LEARN number, so an old number's thread cannot be used |
-| Lead page **Referral link** WhatsApp share | hidden for a lead a DESMA LEARN learner is involved in, unless they agreed to WhatsApp and to marketing (the referral message is marketing) |
+| Lead page **Referral link** WhatsApp share | hidden for a lead a DESMA LEARN learner is involved in through the lead or its number, unless they agreed to WhatsApp and to marketing (the referral message is marketing) |
 | Lead page **Call** | the learner's channels: the dialog still opens, so a call the learner made can be logged, but shows no number to call |
-| Mail, WhatsApp and call links on the leads list, My Day, Tasks, the daily lead report and the uncontacted-lead pop-up | the learner's channels (`desmaLearnRules` in `guards.ts`, one query per page): no link for a channel not agreed, and **140/1600 only** next to every call link |
+| Mail, WhatsApp and call links on the leads list, My Day, Tasks, the daily lead report and the uncontacted-lead pop-up | the learner's channels (`desmaLearnRules` in `guards.ts`, one query per page): no link for a channel not agreed, and **140/1600 only** next to every call link to a lead a learner is involved in through the lead or its number |
+
+A lead that only shares a learner's address (a duplicate with another
+number) is ruled by the learner for email alone: its numbers are not the
+learner's, so it keeps its call link without the calling rule, its referral
+share, and its numbers in DesGro Mobile (`phoneInvolved` on the rule).
 
 **Purpose.** DESMA LEARN asks only for `counsellor-call`. A learner whose
 consent does not name `marketing` is kept out of every marketing send
@@ -228,7 +233,24 @@ once, the usual ones included. A WhatsApp STOP holds WhatsApp back the same
 way. A channel the learner never ticked is held back in DesGro only
 (`deniedChannels`, shown as **Stopped**) until the learner gives it in DESMA
 LEARN; DESMA LEARN has nothing to withdraw for it, so it is told only about the
-channels the learner ticked (a stop of everything is sent as `"all"`).
+channels the learner ticked (a stop of everything is sent as `"all"`). The
+confirmation says which: a ticked channel is withdrawn in DESMA LEARN too, a
+usual-rules one is stopped in DesGro only.
+
+Because DESMA LEARN never hears of such a stop, DesGro keeps when it was made
+(`DesmaLearnLearner.stoppedHereAt`). Only a grant made after it gives the
+channel back. A grant made before it that reaches DesGro late (the learner
+ticked WhatsApp, the change was delayed, and meanwhile a counsellor stopped
+the usual-rules WhatsApp) leaves the stop in force: the channel becomes one of
+DesGro's own stops (`stoppedChannels`), DESMA LEARN is told then, and the
+timeline says so, just as if the change had arrived first.
+
+A WhatsApp STOP stamps the number that sent it (the mirror's own opt-out).
+When the STOP came from the learner (their own lead, or the number they gave
+DESMA LEARN), the hand-off takes that stamp over, so their own later "yes" to
+WhatsApp lifts it. A STOP from another number on a matched lead (a family
+number) stays that number's opt-out: a grant in DESMA LEARN covers only the
+learner's own number and never lifts it.
 
 **Deleting a lead.** A lead that holds a DESMA LEARN learner's consent record
 cannot be deleted (`DELETE /api/crm/leads/[id]` answers `409
@@ -245,7 +267,9 @@ Every call to a DESMA LEARN lead comes from DESMA's TRAI-registered
 **140-series or 1600-series** numbers, never from a counsellor's own mobile.
 This holds until DESMA's legal review says otherwise in writing. The lead page
 shows this rule on the DESMA LEARN card and in the call dialog, and every other
-call link to a DESMA LEARN lead is marked **140/1600 only**.
+call link to a DESMA LEARN lead is marked **140/1600 only**. A lead that only
+shares a learner's address is not a DESMA LEARN lead for calls: its number is
+not the learner's.
 
 ## DesGro Mobile
 
@@ -255,18 +279,20 @@ know these rules yet. It dials `tel:` from the counsellor's own phone, and when
 opens `wa.me` to the same number anyway. **An app update (OTA) is a blocker:
 ship it before `DESMA_LEARN_CRM_SECRET` is set.** The update must:
 
-- read `desmaLearn` (lead id → the channels that may be used) from
-  `GET /api/crm/leads`, and from each queue row of `GET /api/crm/lead-report`,
-  and `desmaLearn` from `GET /api/crm/leads/[id]`;
-- show no Call or WhatsApp button for a channel not in it;
-- show the 140/1600 calling rule on every DESMA LEARN lead, and never dial
-  one from the counsellor's own phone while that rule stands;
+- read `desmaLearn` (lead id → `{ allowed, phoneInvolved }`: the channels
+  that may be used, and whether a learner is involved through the lead or its
+  number) from `GET /api/crm/leads`, and from each queue row of
+  `GET /api/crm/lead-report`, and `desmaLearn` from `GET /api/crm/leads/[id]`;
+- show no Call or WhatsApp button for a channel not in `allowed`;
+- show the 140/1600 calling rule on every lead with `phoneInvolved`, and never
+  dial one from the counsellor's own phone while that rule stands;
 - treat `403 not_consented` as final: no `wa.me` fallback.
 
 Until then the server holds the line (`src/lib/desma-learn/mobile.ts`). For a
 request with the app's bearer token, a lead a DESMA LEARN learner is involved
-in comes back without its numbers, and without its address unless email may
-be used, from `GET /api/crm/leads`, `GET /api/crm/leads/[id]`,
+in through the lead or its number comes back without its numbers, and any
+lead a learner is involved in without its address unless email may be used,
+from `GET /api/crm/leads`, `GET /api/crm/leads/[id]`,
 `GET /api/crm/lead-report` (queue rows), and the thread number from
 `GET /api/crm/leads/[id]/wa` and `GET /api/crm/wa/conversations/[id]`.
 Without a number the app offers no Call or WhatsApp for the lead. Replies

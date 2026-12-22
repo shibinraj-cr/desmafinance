@@ -5,9 +5,12 @@
  * until an app update honours them (DESMA_LEARN.md, "DesGro Mobile"), the API
  * leaves a DESMA LEARN lead's contact details out of what it sends the app:
  *
- *   - every number: a call from the app is from a personal mobile, never one
- *     of DESMA's 140- or 1600-series numbers (TRAI), and a number on the
- *     screen is a wa.me away whatever the learner agreed to;
+ *   - every number, when a learner is involved through the lead or its number
+ *     (guards.ts, phoneInvolved): a call from the app is from a personal
+ *     mobile, never one of DESMA's 140- or 1600-series numbers (TRAI), and a
+ *     number on the screen is a wa.me away whatever the learner agreed to. A
+ *     lead that only shares a learner's address keeps its numbers: they are
+ *     not the learner's;
  *   - the address, unless email may be used.
  *
  * Without a number the app shows no Call or WhatsApp button for the lead (its
@@ -17,7 +20,7 @@
  * The web is unaffected: it signs in with the session cookie and sends no
  * bearer token (src/lib/permissions.ts).
  */
-import type { Channel } from "./events";
+import type { ContactRule } from "./guards";
 
 /** A request from DesGro Mobile, which signs in with `Authorization: Bearer <token>`. */
 export function isMobileAppRequest(req: Request): boolean {
@@ -35,13 +38,13 @@ type ContactFields = {
 const PHONE_FIELDS = ["phone", "phoneE164", "altPhone", "altPhoneE164"] as const;
 
 /**
- * The row as the app may see it. `allowed`: the DESMA LEARN rule for it
+ * The row as the app may see it. `rule`: the DESMA LEARN rule for it
  * (guards.ts), or null when no learner is involved (then it is unchanged).
  */
-export function forMobileApp<T extends ContactFields>(row: T, allowed: readonly Channel[] | null | undefined): T {
-  if (!allowed) return row;
+export function forMobileApp<T extends ContactFields>(row: T, rule: ContactRule | null | undefined): T {
+  if (!rule) return row;
   const out: ContactFields = { ...row };
-  for (const k of PHONE_FIELDS) if (k in out) out[k] = null;
-  if ("email" in out && !allowed.includes("email")) out.email = null;
+  if (rule.phoneInvolved) for (const k of PHONE_FIELDS) if (k in out) out[k] = null;
+  if ("email" in out && !rule.allowed.includes("email")) out.email = null;
   return out as T;
 }

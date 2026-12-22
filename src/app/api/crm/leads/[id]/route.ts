@@ -49,8 +49,8 @@ export const GET = withApiHandler(async (req: Request, { params }: Ctx) => {
   const rule = await desmaLearnRule({ leadId: lead.id, phoneE164: lead.phoneE164, email: lead.email });
   const row = serializeLead(lead);
   return NextResponse.json({
-    lead: isMobileAppRequest(req) ? forMobileApp(row, rule?.allowed) : row,
-    desmaLearn: rule?.allowed ?? null,
+    lead: isMobileAppRequest(req) ? forMobileApp(row, rule) : row,
+    desmaLearn: rule ? { allowed: rule.allowed, phoneInvolved: rule.phoneInvolved } : null,
     canEdit: canEditLead(access, lead, userId),
     canAddNote: canAddNote(access, lead, userId),
     // Whoever may reverse an enrollment may also date one in an earlier month (as on the web).

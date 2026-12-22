@@ -34,7 +34,19 @@ export type DesmaLearnRule = {
   allowed: Channel[];
   /** Every learner involved agreed to marketing (none has, today: DESMA LEARN asks only for a counsellor call). */
   marketing: boolean;
+  /**
+   * A learner is involved through the lead itself or its number, not only by
+   * sharing its address. Only then are the lead's numbers a learner's to
+   * rule: the 140/1600 calling rule is shown, DesGro Mobile gets no number,
+   * and the referral WhatsApp share is held back. A lead that only shares a
+   * learner's address keeps its numbers as they were; the rule then decides
+   * email alone.
+   */
+  phoneInvolved: boolean;
 };
+
+/** What a list page, or DesGro Mobile, needs of a lead's rule. */
+export type ContactRule = Pick<DesmaLearnRule, "allowed" | "phoneInvolved">;
 
 const RULE_SELECT = {
   id: true,
@@ -97,6 +109,7 @@ function ruleFrom(learners: readonly RuleLearner[], q: Query): DesmaLearnRule | 
   return {
     allowed: CHANNELS.filter((c) => (c === "email" ? involved : phoneSide).every((l) => usableFor(l, at).includes(c))),
     marketing: involved.every((l) => l.purposes.includes(MARKETING_PURPOSE)),
+    phoneInvolved: phoneSide.length > 0,
   };
 }
 
@@ -113,18 +126,19 @@ export async function desmaLearnRule(input: Query): Promise<DesmaLearnRule | nul
 /**
  * The same rule for many leads at once (a list page), in one query. Only leads
  * a DESMA LEARN learner is involved in are in the answer: lead id → the
- * channels that may be used. Every other lead is unaffected.
+ * channels that may be used, and whether a learner is involved through the
+ * lead or its number (ContactRule). Every other lead is unaffected.
  */
 export async function desmaLearnRules(
   leads: readonly { id: string; phoneE164: string | null; email?: string | null }[],
-): Promise<Record<string, Channel[]>> {
+): Promise<Record<string, ContactRule>> {
   const queries = leads.map((l) => ({ leadId: l.id, phoneE164: l.phoneE164, email: l.email ?? null }));
   const learners = await learnersFor(queries);
-  const out: Record<string, Channel[]> = {};
+  const out: Record<string, ContactRule> = {};
   if (learners.length === 0) return out;
   for (const q of queries) {
     const rule = ruleFrom(learners, q);
-    if (rule) out[q.leadId] = rule.allowed;
+    if (rule) out[q.leadId] = { allowed: rule.allowed, phoneInvolved: rule.phoneInvolved };
   }
   return out;
 }

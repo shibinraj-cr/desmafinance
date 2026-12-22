@@ -17,7 +17,14 @@ type Channel = "whatsapp" | "call" | "email";
 
 export function consentRecord(
   channels: Channel[],
-  over: { ageBasis?: string | null; parentConsent?: { verifier: string; verifiedAt: string } | null; action?: string; noticeVersion?: string } = {},
+  over: {
+    ageBasis?: string | null;
+    parentConsent?: { verifier: string; verifiedAt: string } | null;
+    action?: string;
+    noticeVersion?: string;
+    /** When the learner gave (or changed) it. */
+    at?: string;
+  } = {},
 ) {
   return {
     channels,
@@ -28,7 +35,7 @@ export function consentRecord(
       {
         id: randomUUID(),
         sequence: 1,
-        at: "2026-12-21T09:30:00.000Z",
+        at: over.at ?? "2026-12-21T09:30:00.000Z",
         action: over.action ?? "granted",
         channels,
         changed: channels,
@@ -104,11 +111,19 @@ export function leadRequested(
   );
 }
 
-export function consentChanged(o: { learnerId?: string; sequence: number; channels: Channel[]; contact?: Record<string, string>; changed?: Channel[] }): TestEvent {
+export function consentChanged(o: {
+  learnerId?: string;
+  sequence: number;
+  channels: Channel[];
+  contact?: Record<string, string>;
+  changed?: Channel[];
+  /** When the learner made the change (the consent log's time). */
+  at?: string;
+}): TestEvent {
   const contact = o.contact ?? Object.fromEntries(o.channels.map((c) => [c, c === "email" ? EMAIL : PHONE]));
   return envelope(
     "consent.changed",
-    { contact, changedChannels: o.changed ?? o.channels, consent: consentRecord(o.channels, { action: "changed" }) },
+    { contact, changedChannels: o.changed ?? o.channels, consent: consentRecord(o.channels, { action: "changed", at: o.at }) },
     o,
   );
 }

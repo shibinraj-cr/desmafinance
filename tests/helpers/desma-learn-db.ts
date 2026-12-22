@@ -63,6 +63,7 @@ const DEFAULTS: Record<string, () => Record<string, unknown>> = {
     stoppedChannels: [],
     heldChannels: [],
     deniedChannels: [],
+    stoppedHereAt: null,
     name: null,
     phoneE164: null,
     email: null,
