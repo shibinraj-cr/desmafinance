@@ -64,7 +64,7 @@ vi.mock("@/lib/crm-notify", async (orig) => ({
 import { prisma } from "@/lib/prisma";
 import { parseEvent } from "@/lib/desma-learn/events";
 import { ingestDesmaLearnEvent } from "@/lib/desma-learn/ingest";
-import { recordWhatsAppStop, stopDesmaLearnContact } from "@/lib/desma-learn/stop";
+import { recordWhatsAppStop, stopDesmaLearnContact, stopTimeOf } from "@/lib/desma-learn/stop";
 import { stopConfirmMessage } from "@/lib/desma-learn/consent";
 import { sendWaMessage, sendWaVoiceNote } from "@/lib/wa/send";
 import { checkAutomatedSend } from "@/lib/wa/send-policy";
@@ -454,7 +454,7 @@ describe("withdrawing through DesGro", () => {
   it("a WhatsApp STOP stops WhatsApp at once and queues the withdrawal for DESMA LEARN", async () => {
     const l = await learnerWith(["whatsapp", "email"]);
     // What the mirror's own opt-out does first (wa/mirror.ts optOutByPhone).
-    const at = new Date();
+    const at = new Date("2026-12-21T09:45:00.250Z");
     rows(db, "lead")[0].whatsappOptedOutAt = at;
     expect(await recordWhatsAppStop(PHONE, at)).toBe(1);
     const learner = rows(db, "desmaLearnLearner")[0];
@@ -486,6 +486,32 @@ describe("withdrawing through DesGro", () => {
     expect(await recordWhatsAppStop(PHONE, new Date("2026-12-20T09:30:00.000Z"))).toBe(0);
     expect(rows(db, "desmaLearnWithdrawal")).toHaveLength(0);
     expect(rows(db, "desmaLearnLearner")[0].stoppedChannels).toEqual([]);
+  });
+
+  it("a STOP stamped to the whole second wins over a grant made within that second", async () => {
+    // WhatsApp given at 09:30:00.300.
+    await ingest(leadRequested({ sequence: 1, channels: ["whatsapp", "email"], consent: consentRecord(["whatsapp", "email"], { at: "2026-12-21T09:30:00.300Z" }) }));
+    // A STOP from the second before is older: left alone…
+    expect(await recordWhatsAppStop(PHONE, new Date("2026-12-21T09:29:59.000Z"))).toBe(0);
+    // …but one Meta stamps 09:30:00 may have been sent at 09:30:00.700: honoured.
+    expect(await recordWhatsAppStop(PHONE, new Date("2026-12-21T09:30:00.000Z"))).toBe(1);
+    expect(rows(db, "desmaLearnLearner")[0].stoppedChannels).toEqual(["whatsapp"]);
+    const [w] = rows(db, "desmaLearnWithdrawal");
+    expect(JSON.parse(String(w.body)).requestedAt).toBe("2026-12-21T09:30:00.999Z");
+    // Due at once all the same: never held back to the end of that second.
+    expect(w.nextAttemptAt).toEqual(new Date("2026-12-21T09:30:00.000Z"));
+    expect(stopTimeOf(new Date("2026-12-21T09:30:00.123Z")).toISOString()).toBe("2026-12-21T09:30:00.123Z");
+  });
+
+  it("a grant within the same second as a STOP held here does not lift it", async () => {
+    db.seed("lead", { candidateName: "Meta enquiry", phone: PHONE, phoneE164: PHONE, statusId: "stage-new" });
+    await ingest(leadRequested({ sequence: 1, channels: ["call"] }));
+    expect(await recordWhatsAppStop(PHONE, new Date("2026-12-21T09:45:00.000Z"))).toBe(1);
+    expect(rows(db, "desmaLearnLearner")[0]).toMatchObject({ deniedChannels: ["whatsapp"], stoppedChannels: [] });
+    await ingest(consentChanged({ sequence: 2, channels: ["call", "whatsapp"], changed: ["whatsapp"], at: "2026-12-21T09:45:00.400Z" }));
+    // Read as made before the STOP: WhatsApp stays stopped, and DESMA LEARN is told.
+    expect(rows(db, "desmaLearnLearner")[0].stoppedChannels).toEqual(["whatsapp"]);
+    expect(rows(db, "desmaLearnWithdrawal")).toHaveLength(1);
   });
 
   it("a STOP whose withdrawal could not be recorded fails the webhook, and Meta's redelivery records it", async () => {

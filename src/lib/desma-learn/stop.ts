@@ -53,8 +53,15 @@ export async function stopDesmaLearnContact(input: {
   /** A WhatsApp STOP: the number that sent it. */
   fromPhoneE164?: string | null;
   now?: Date;
+  /**
+   * When the stop counts as made, when not `now` (a WhatsApp STOP, stopTimeOf):
+   * recorded for a stop held here and sent as the withdrawal's requestedAt.
+   * The withdrawal is still due from `now`.
+   */
+  stoppedAt?: Date;
 }): Promise<StopResult | null> {
   const now = input.now ?? new Date();
+  const stoppedAt = input.stoppedAt ?? now;
   const link = await prisma.desmaLearnLearner.findUnique({ where: { leadId: input.leadId }, select: { id: true } });
   if (!link) return null;
 
@@ -92,7 +99,7 @@ export async function stopDesmaLearnContact(input: {
       // it, so only a grant made after this lifts it (consent.ts, settleStopsHere).
       const stopsHere = readStopsHere(learner.stoppedHereAt);
       const sentAll = input.channels === "all" && told.length > 0;
-      for (const c of heldHere) stopsHere[c] = { at: now.toISOString(), reason: input.reason, sentAll };
+      for (const c of heldHere) stopsHere[c] = { at: stoppedAt.toISOString(), reason: input.reason, sentAll };
       let held = CHANNELS.filter((c) => learner.heldChannels.includes(c));
       if (learner.lead) {
         const plan = planStamps({ usable: allowed, held, lead: learner.lead, now });
@@ -130,6 +137,7 @@ export async function stopDesmaLearnContact(input: {
               reason: input.reason,
               requestedById: input.actorId,
               now,
+              requestedAt: stoppedAt,
             })
           : null;
       if (learner.leadId) {
@@ -172,6 +180,20 @@ export async function counsellorStop(input: { leadId: string; channels: readonly
 }
 
 /**
+ * When a WhatsApp STOP counts as sent. Meta gives a message's time in whole
+ * seconds, rounded down: a STOP sent at 10:05:00.700 arrives as 10:05:00, so a
+ * "yes" to WhatsApp given in DESMA LEARN at 10:05:00.300 would look newer than
+ * it, and the STOP would be dropped as an old one. A whole-second time is read
+ * as the end of that second instead: within that second the STOP wins (fail
+ * closed), both here and when a later grant is weighed against a stop held in
+ * DesGro (consent.ts, settleStopsHere). A time with milliseconds is exact.
+ */
+export function stopTimeOf(occurredAt: Date): Date {
+  const ms = occurredAt.getTime();
+  return ms % 1000 === 0 ? new Date(ms + 999) : occurredAt;
+}
+
+/**
  * A STOP on WhatsApp from this number: withdraw WhatsApp for every DESMA LEARN
  * learner whose lead holds it (as either number, or as the learner's own) and
  * still allows it — as ticked in DESMA LEARN, or, on a matched lead, under that
@@ -185,9 +207,10 @@ export async function counsellorStop(input: { leadId: string; channels: readonly
  *
  * A learner who gave WhatsApp again in DESMA LEARN after this STOP was sent
  * (an old STOP redelivered late) is left alone: their fresh consent is not
- * withdrawn in their name.
+ * withdrawn in their name. The STOP counts as sent at stopTimeOf(occurredAt).
  */
 export async function recordWhatsAppStop(phoneE164: string, occurredAt: Date): Promise<number> {
+  const stopAt = stopTimeOf(occurredAt);
   try {
     const learners = await prisma.desmaLearnLearner.findMany({
       where: { OR: [{ phoneE164 }, { lead: { is: { OR: [{ phoneE164 }, { altPhoneE164: phoneE164 }] } } }] },
@@ -199,7 +222,7 @@ export async function recordWhatsAppStop(phoneE164: string, occurredAt: Date): P
       const own = !l.lead || l.lead.externalKey === leadExternalKey(l.id);
       if (!usableChannels(l, own).includes("whatsapp")) continue;
       const grantedAt = channelGrantedAt(readConsent(l.consent), "whatsapp");
-      if (grantedAt && grantedAt.getTime() > occurredAt.getTime()) continue;
+      if (grantedAt && grantedAt.getTime() > stopAt.getTime()) continue;
       const r = await stopDesmaLearnContact({
         leadId: l.leadId,
         channels: ["whatsapp"],
@@ -207,6 +230,7 @@ export async function recordWhatsAppStop(phoneE164: string, occurredAt: Date): P
         actorId: null,
         fromPhoneE164: phoneE164,
         now: occurredAt,
+        stoppedAt: stopAt,
       });
       if (r?.stopped.length) stopped++;
     }

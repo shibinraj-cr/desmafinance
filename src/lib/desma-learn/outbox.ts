@@ -74,10 +74,14 @@ export async function enqueueWithdrawal(
     channels: readonly Channel[] | "all";
     reason: WithdrawalReason;
     requestedById: string | null;
+    /** When it is queued: due from then. */
     now: Date;
+    /** When the stop was made, when not `now` (stop.ts, stopTimeOf). */
+    requestedAt?: Date;
   },
 ): Promise<{ id: string; idempotencyKey: string }> {
   const idempotencyKey = newWithdrawalKey();
+  const requestedAt = input.requestedAt ?? input.now;
   const row = await tx.desmaLearnWithdrawal.create({
     data: {
       idempotencyKey,
@@ -85,9 +89,9 @@ export async function enqueueWithdrawal(
       leadId: input.leadId,
       channels: input.channels === "all" ? ["all"] : [...input.channels],
       reason: input.reason,
-      requestedAt: input.now,
+      requestedAt,
       requestedById: input.requestedById,
-      body: withdrawalBody({ learnerId: input.learnerId, channels: input.channels, reason: input.reason, requestedAt: input.now }),
+      body: withdrawalBody({ learnerId: input.learnerId, channels: input.channels, reason: input.reason, requestedAt }),
       nextAttemptAt: input.now,
     },
     select: { id: true, idempotencyKey: true },

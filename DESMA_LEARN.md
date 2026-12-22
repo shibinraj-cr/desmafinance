@@ -307,7 +307,11 @@ A learner can also withdraw through DesGro:
   WhatsApp. If the stop cannot be recorded, the WhatsApp webhook answers an
   error, so Meta redelivers the STOP and it is tried again. A STOP older than
   the learner's latest WhatsApp grant (an old message redelivered late) is
-  ignored;
+  ignored. Meta gives a message's time in whole seconds, rounded down, so a
+  STOP with a whole-second time counts as sent at the end of that second
+  (`stopTimeOf`): a grant made within that same second neither makes the STOP
+  look old nor lifts a stop held here. The withdrawal is still due at once;
+  its `requestedAt` is that end of the second;
 - by asking a counsellor to stop, who clicks **Stop contact** on the lead page
   for one channel, or **Stop all contact**
   (`POST /api/crm/leads/[id]/desma-learn/stop`). Anyone who may edit the lead
