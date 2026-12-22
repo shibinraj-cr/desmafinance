@@ -87,6 +87,10 @@ export const CRM_ACTIVITY_TYPES = [
   // lead's activity clock.
   "WA_DETAILS_ASK_SENT",
   "WA_DETAILS_ASK_ENDED",
+  // Something in the candidate's WhatsApp reply a counsellor should look at:
+  // a detail that differs from what the lead holds (offered as a suggestion),
+  // a possible duplicate, a possible minor, a request for a call.
+  "WA_DETAILS_FLAG",
 ] as const;
 
 export type CrmActivityType = (typeof CRM_ACTIVITY_TYPES)[number];
@@ -104,6 +108,7 @@ const NON_BUMPING_TYPES: ReadonlySet<CrmActivityType> = new Set<CrmActivityType>
   "LEAD_CHECKIN_ANSWER",
   "WA_DETAILS_ASK_SENT",
   "WA_DETAILS_ASK_ENDED",
+  "WA_DETAILS_FLAG",
 ]);
 
 /**

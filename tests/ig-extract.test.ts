@@ -128,6 +128,26 @@ describe("extractTypedName", () => {
     expect(extractTypedName("Anjali, Kerala, 9876543210", QUALS)).toBe("Anjali");
     expect(extractTypedName("Planning for Australia, 9876543210, Anjali", QUALS)).toBeNull();
   });
+  it("never reads a place, a destination or a field word as a name", () => {
+    const wa = { qualificationMarksDetails: true };
+    expect(extractTypedName("GNM, fresher", QUALS, wa)).toBeNull();
+    expect(extractTypedName("UK, GNM", QUALS, wa)).toBeNull();
+    expect(extractTypedName("Kerala, GNM", QUALS, wa)).toBeNull();
+    expect(extractTypedName("Kerala, anjali@gmail.com", QUALS)).toBeNull();
+    expect(extractTypedName("Sorry, 9876543210", QUALS)).toBeNull();
+  });
+  it("a later label ends an explicit name", () => {
+    expect(extractTypedName("Name: Anjali Experience: 2 years", QUALS)).toBe("Anjali");
+  });
+});
+
+describe("extractPhone never reads a date or a list as a number", () => {
+  it("cuts the date off a number typed after it", () => {
+    expect(extractPhone("12/03/1998 9876543210")).toEqual({ raw: "9876543210", e164: "+919876543210" });
+  });
+  it("does not join list lines into one number", () => {
+    expect(extractPhone("4. 2\n5. 12.03.1998")).toBeNull();
+  });
 });
 
 describe("newDetails / missingDetails", () => {

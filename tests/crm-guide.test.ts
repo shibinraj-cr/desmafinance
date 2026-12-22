@@ -49,6 +49,8 @@ const FACTS: GuideFacts = {
   remarketingOn: true,
   remarketingOffsets: [5, 19, 33, 45],
   waChaseOn: true,
+  waChaseAskFirst: ["full name", "qualification", "nursing experience"],
+  waChaseAskLater: ["email ID", "date of birth"],
   waChaseFollowUps: 3,
   waChaseGapHours: 48,
   waChaseGraceHours: 48,

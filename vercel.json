@@ -35,7 +35,7 @@
     },
     {
       "path": "/api/cron/wa-details-chase",
-      "schedule": "*/15 * * * *"
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/wa-media-archive",

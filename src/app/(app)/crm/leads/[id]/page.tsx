@@ -32,6 +32,7 @@ import { loadLeadReferral } from "@/lib/crm-referral";
 import { siteBaseUrlFromHeaders } from "@/lib/site-url";
 import { partyViewerAccess } from "@/lib/invoices/server";
 import { leadEnrollment } from "@/lib/crm-enrollment";
+import { leadWaDetails } from "@/lib/crm-wa-chase-data";
 import { LeadDetail } from "./client";
 
 export const dynamic = "force-dynamic";
@@ -260,6 +261,10 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
   // stay out of the page data the BDE's browser receives.
   const enrollment = lead.status.code === "enrolled" ? await leadEnrollment(lead.id).then((e) => (e ? { ...e, checkedByName: null, returnNote: null } : null)) : null;
 
+  // What the WhatsApp details auto-ask filled or suggests, for the chips and
+  // the Use / Dismiss box. Best-effort: never stops the page loading.
+  const waDetails = await leadWaDetails(lead.id).catch(() => null);
+
   return (
     <>
       <TopBar
@@ -293,6 +298,7 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
           taskReminders={taskReminders}
           referral={referral}
           enrollment={enrollment}
+          waDetails={waDetails}
           access={{
             isAdmin: access.isAdmin,
             canAssign: access.canAssign,

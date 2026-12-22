@@ -1,3 +1,12 @@
+-- WhatsApp details auto-ask (src/lib/crm-wa-chase.ts).
+--
+-- Additive only. The two Lead columns are nullable with no default, so
+-- Postgres records them in the catalogue without rewriting the table.
+
+-- AlterTable
+ALTER TABLE "Lead" ADD COLUMN "experienceYears" DECIMAL(4,1);
+ALTER TABLE "Lead" ADD COLUMN "experienceText" TEXT;
+
 -- CreateTable
 CREATE TABLE "WaDetailsChase" (
     "id" TEXT NOT NULL,
@@ -17,6 +26,12 @@ CREATE TABLE "WaDetailsChase" (
     "thankedAt" TIMESTAMP(3),
     "movedAt" TIMESTAMP(3),
     "movedToStatusId" TEXT,
+    "provenance" JSONB,
+    "suggestions" JSONB,
+    "answerDueAt" TIMESTAMP(3),
+    "heldAt" TIMESTAMP(3),
+    "detailsNotifiedAt" TIMESTAMP(3),
+    "callRequestedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
@@ -30,8 +45,7 @@ CREATE UNIQUE INDEX "WaDetailsChase_leadId_key" ON "WaDetailsChase"("leadId");
 CREATE INDEX "WaDetailsChase_status_nextActionAt_idx" ON "WaDetailsChase"("status", "nextActionAt");
 
 -- CreateIndex
-CREATE INDEX "WaDetailsChase_conversationId_idx" ON "WaDetailsChase"("conversationId");
+CREATE INDEX "WaDetailsChase_status_answerDueAt_idx" ON "WaDetailsChase"("status", "answerDueAt");
 
 -- AddForeignKey
 ALTER TABLE "WaDetailsChase" ADD CONSTRAINT "WaDetailsChase_leadId_fkey" FOREIGN KEY ("leadId") REFERENCES "Lead"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-

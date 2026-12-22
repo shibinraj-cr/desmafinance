@@ -81,6 +81,10 @@ export type LeadRow = {
   dob: string | null;
   /** Age in whole years, derived from `dob` at serialize time (always current). */
   age: number | null;
+  /** Nursing experience in years (0 = fresher), or null when unknown. */
+  experienceYears: number | null;
+  /** Experience as the candidate put it, e.g. "2 yrs ICU, Aster Medcity". */
+  experienceText: string | null;
   country: string | null;
   studyDestination: string | null;
   expectedValue: number | null;
@@ -145,6 +149,8 @@ export function serializeLead(l: LeadWithRels): LeadRow {
     // Date-only ISO (drop the time) + age derived relative to now.
     dob: l.dob ? l.dob.toISOString().slice(0, 10) : null,
     age: ageFromDob(l.dob, new Date()),
+    experienceYears: l.experienceYears != null ? Number(l.experienceYears) : null,
+    experienceText: l.experienceText ?? null,
     country: l.country,
     studyDestination: l.studyDestination,
     expectedValue: l.expectedValue ? Number(l.expectedValue) : null,

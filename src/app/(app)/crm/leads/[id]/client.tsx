@@ -8,6 +8,7 @@ import type { LeadRow, NoteRow, ActivityRow, TaskRow, TaskReminderRow } from "@/
 import { isActionOnlyStatus, canUnenrollInto } from "@/lib/crm-leads";
 import { buildLeadMergeVars, DEFAULT_STATUS_COLOR, fillTemplate, LEAD_TEMPERATURES, TASK_TYPES, isOtherQualification, qualificationText, QUALIFICATION_OTHER_MAX, daysInStatus, STATUS_STALE_DAYS, type MessageTemplateDTO } from "@/lib/crm";
 import { ageFromDob } from "@/lib/age";
+import type { LeadWaDetails } from "@/lib/crm-wa-chase-data";
 import { COUNTRIES, countryCodeFor } from "@/lib/countries";
 import {
   REFERRED_LIST_LIMIT,
@@ -222,6 +223,7 @@ const ACTIVITY_ICON: Record<string, string> = {
   LEAD_CHECKIN_ANSWER: "rate_review",
   WA_DETAILS_ASK_SENT: "contact_mail",
   WA_DETAILS_ASK_ENDED: "contact_mail",
+  WA_DETAILS_FLAG: "flag",
 };
 
 function Avatar({ name }: { name: string | null }) {
@@ -372,6 +374,7 @@ export function LeadDetail({
   taskReminders,
   referral,
   enrollment = null,
+  waDetails = null,
 }: {
   lead: LeadRow;
   notes: NoteRow[];
@@ -389,6 +392,8 @@ export function LeadDetail({
   referral: LeadReferralDTO;
   /** The enrollment confirmation and where Finance is with it (src/lib/crm-enrollment.ts). */
   enrollment?: EnrollmentDTO | null;
+  /** What the WhatsApp details auto-ask filled or suggests (src/lib/crm-wa-chase-data.ts). */
+  waDetails?: LeadWaDetails | null;
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<"overview" | "tasks" | "transactions" | "whatsapp" | "instagram" | "history">("overview");
@@ -550,7 +555,7 @@ export function LeadDetail({
           />
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-lg">
             <div className="lg:col-span-1">
-              <SummaryCard lead={lead} masters={masters} canEdit={canEdit} userId={access.userId} />
+              <SummaryCard lead={lead} masters={masters} canEdit={canEdit} userId={access.userId} waDetails={waDetails} />
             </div>
             <div className="lg:col-span-1">
               <Timeline lead={lead} notes={notes} timeline={timeline} canEdit={canEdit} access={access} />
@@ -822,23 +827,9 @@ function StageBar({
 }
 
 // ── Summary card (inline editable) ──────────────────────────────────────────
-function SummaryCard({
-  lead,
-  masters,
-  canEdit,
-  userId,
-}: {
-  lead: LeadRow;
-  masters: DetailMasters;
-  canEdit: boolean;
-  userId: string;
-}) {
-  const router = useRouter();
-  const [editing, setEditing] = useState(false);
-  const [quality, setQuality] = useState<QualityDraft>(() => qualityDraftFrom(lead.quality));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState({
+/** The Summary card's edit form, filled from the lead. */
+function summaryDraftFrom(lead: LeadRow) {
+  return {
     candidateName: lead.candidateName,
     email: lead.email ?? "",
     phone: lead.phone ?? "",
@@ -849,11 +840,45 @@ function SummaryCard({
     qualificationOther: lead.qualificationOther ?? "",
     subStatusId: lead.subStatus?.id ?? "",
     dob: lead.dob ?? "",
+    experienceYears: lead.experienceYears != null ? String(lead.experienceYears) : "",
+    experienceText: lead.experienceText ?? "",
     country: lead.country ?? "",
     studyDestination: lead.studyDestination ?? "",
     temperature: lead.temperature ?? "",
     statusId: lead.status.id,
-  });
+  };
+}
+type SummaryDraft = ReturnType<typeof summaryDraftFrom>;
+
+function SummaryCard({
+  lead,
+  masters,
+  canEdit,
+  userId,
+  waDetails,
+}: {
+  lead: LeadRow;
+  masters: DetailMasters;
+  canEdit: boolean;
+  userId: string;
+  waDetails: LeadWaDetails | null;
+}) {
+  const router = useRouter();
+  const [editing, setEditing] = useState(false);
+  const [quality, setQuality] = useState<QualityDraft>(() => qualityDraftFrom(lead.quality));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The form starts from the lead as it is when Edit is pressed, and saves only
+  // what the counsellor changed: a detail the WhatsApp auto-ask filled while
+  // the page was open is never blanked by an unrelated save.
+  const [base, setBase] = useState(() => summaryDraftFrom(lead));
+  const [draft, setDraft] = useState(base);
+  function startEditing() {
+    const fresh = summaryDraftFrom(lead);
+    setBase(fresh);
+    setDraft(fresh);
+    setEditing(true);
+  }
 
   // Live age preview from the entered DOB (auto-derived; never sent to the server).
   const draftAge = ageFromDob(draft.dob || null, new Date());
@@ -886,29 +911,45 @@ function SummaryCard({
       setError(qualityProblem);
       return;
     }
+    const full: Record<keyof SummaryDraft, unknown> = {
+      candidateName: draft.candidateName.trim(),
+      email: draft.email.trim(),
+      phone: draft.phone.trim(),
+      altPhone: draft.altPhone.trim(),
+      sourceId: draft.sourceId,
+      serviceId: draft.serviceId,
+      qualificationId: draft.qualificationId,
+      // The server clears it when the qualification is no longer "Others", so
+      // a correction away from Others can't leave stale text.
+      qualificationOther: isOtherQual ? draft.qualificationOther.trim() : null,
+      subStatusId: draft.subStatusId || null,
+      dob: draft.dob,
+      experienceYears: draft.experienceYears.trim() === "" ? null : Number(draft.experienceYears),
+      experienceText: draft.experienceText.trim(),
+      country: draft.country,
+      studyDestination: isStudyAbroad ? draft.studyDestination : undefined,
+      temperature: draft.temperature,
+      statusId: draft.statusId,
+    };
+    // Only what changed since Edit was pressed. The qualification's free text
+    // travels with the qualification, the destination with the service.
+    const changed = (k: keyof SummaryDraft) => draft[k] !== base[k];
+    const body: Record<string, unknown> = {};
+    for (const k of Object.keys(full) as (keyof SummaryDraft)[]) {
+      const along =
+        (k === "qualificationOther" && changed("qualificationId")) || (k === "studyDestination" && changed("serviceId"));
+      if (changed(k) || along) body[k] = full[k];
+    }
+    if (qualityAsk) body.quality = qualityPayload(quality);
+    if (!Object.keys(body).length) {
+      setEditing(false);
+      return;
+    }
     setBusy(true);
     const res = await fetch(`/api/crm/leads/${lead.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        candidateName: draft.candidateName.trim(),
-        email: draft.email.trim(),
-        phone: draft.phone.trim(),
-        altPhone: draft.altPhone.trim(),
-        sourceId: draft.sourceId,
-        serviceId: draft.serviceId,
-        qualificationId: draft.qualificationId,
-        // Always sent: the server clears it when the qualification is no longer
-        // "Others", so a correction away from Others can't leave stale text.
-        qualificationOther: isOtherQual ? draft.qualificationOther.trim() : null,
-        subStatusId: draft.subStatusId || null,
-        dob: draft.dob,
-        country: draft.country,
-        studyDestination: isStudyAbroad ? draft.studyDestination : undefined,
-        temperature: draft.temperature,
-        statusId: draft.statusId,
-        ...(qualityAsk ? { quality: qualityPayload(quality) } : {}),
-      }),
+      body: JSON.stringify(body),
     });
     setBusy(false);
     if (!res.ok) {
@@ -927,7 +968,7 @@ function SummaryCard({
         {canEdit && !editing && (
           <button
             type="button"
-            onClick={() => setEditing(true)}
+            onClick={startEditing}
             className="inline-flex p-xs text-on-surface-variant hover:text-accent transition"
             title="Edit details"
           >
@@ -1006,6 +1047,27 @@ function SummaryCard({
               value={draft.dob}
               max={new Date().toISOString().slice(0, 10)}
               onChange={(e) => setDraft({ ...draft, dob: e.target.value })}
+            />
+          </Field>
+          <Field label="Experience (years, 0 = fresher)">
+            <input
+              className={inputCls}
+              type="number"
+              min={0}
+              max={60}
+              step={0.5}
+              value={draft.experienceYears}
+              placeholder="—"
+              onChange={(e) => setDraft({ ...draft, experienceYears: e.target.value })}
+            />
+          </Field>
+          <Field label="Experience details (max 120 chars)">
+            <input
+              className={inputCls}
+              value={draft.experienceText}
+              maxLength={120}
+              placeholder="e.g. 2 yrs ICU, Aster Medcity"
+              onChange={(e) => setDraft({ ...draft, experienceText: e.target.value })}
             />
           </Field>
           <Field label="Country">
@@ -1128,16 +1190,43 @@ function SummaryCard({
         </div>
       ) : (
         <dl className="space-y-sm text-body-md">
-          <Row label="Candidate" value={lead.candidateName} />
-          <Row label="Email" value={lead.email ?? "—"} />
+          {waDetails && Object.keys(waDetails.suggestions).length > 0 && (
+            <WaSuggestions leadId={lead.id} details={waDetails} canEdit={canEdit} />
+          )}
+          <Row label="Candidate" value={<WaValue leadId={lead.id} field="name" details={waDetails} canEdit={canEdit}>{lead.candidateName}</WaValue>} />
+          <Row label="Email" value={<WaValue leadId={lead.id} field="email" details={waDetails} canEdit={canEdit}>{lead.email ?? "—"}</WaValue>} />
           <Row label="Phone" value={lead.phone ?? "—"} />
           <Row label="Alt. phone" value={lead.altPhone ?? "—"} />
           <Row label="Source" value={lead.source?.label ?? "—"} />
           <Row label="Service" value={lead.service?.name ?? "—"} />
-          <Row label="Qualification" value={qualificationText(lead.qualification?.label, lead.qualificationOther) ?? "—"} />
+          <Row
+            label="Qualification"
+            value={
+              <WaValue leadId={lead.id} field="qualification" details={waDetails} canEdit={canEdit}>
+                {qualificationText(lead.qualification?.label, lead.qualificationOther) ?? "—"}
+              </WaValue>
+            }
+          />
+          <Row
+            label="Experience"
+            value={
+              <WaValue leadId={lead.id} field="experience" details={waDetails} canEdit={canEdit}>
+                {experienceText(lead) ?? "—"}
+              </WaValue>
+            }
+          />
           <Row label="Status" value={summaryStatusText(lead)} />
           <Row label="Temperature" value={<TemperaturePill temperature={lead.temperature} />} />
-          {lead.dob && <Row label="Date of birth" value={lead.dob} />}
+          {lead.dob && (
+            <Row
+              label="Date of birth"
+              value={
+                <WaValue leadId={lead.id} field="dob" details={waDetails} canEdit={canEdit}>
+                  {lead.dob}
+                </WaValue>
+              }
+            />
+          )}
           {lead.age !== null && <Row label="Age" value={`${lead.age} yrs`} />}
           <Row label="Country" value={lead.country ?? "—"} />
           <Row label="Country Code" value={countryCodeFor(lead.country ?? "") || "—"} />
@@ -1153,6 +1242,181 @@ function SummaryCard({
             Object.entries(lead.extra).map(([k, v]) => <Row key={k} label={k} value={String(v)} />)}
         </dl>
       )}
+    </div>
+  );
+}
+
+function experienceText(lead: Pick<LeadRow, "experienceYears" | "experienceText">): string | null {
+  if (lead.experienceText) return lead.experienceText;
+  if (lead.experienceYears == null) return null;
+  return lead.experienceYears === 0 ? "Fresher" : `${lead.experienceYears} yr${lead.experienceYears === 1 ? "" : "s"}`;
+}
+
+type WaField = keyof LeadWaDetails["unverified"];
+
+const WA_FIELD_LABEL: Record<WaField, string> = {
+  name: "Name",
+  qualification: "Qualification",
+  experience: "Experience",
+  email: "Email",
+  dob: "Date of birth",
+};
+
+async function postWaDetail(leadId: string, field: WaField, action: "confirm" | "used" | "dismiss"): Promise<boolean> {
+  const r = await fetch(`/api/crm/leads/${leadId}/wa-details`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action, field }),
+  }).catch(() => null);
+  return !!r?.ok;
+}
+
+/**
+ * A value the WhatsApp auto-ask filled from the candidate's own reply: shown
+ * with a "WhatsApp · unverified" chip until someone confirms it (or edits it).
+ */
+function WaValue({
+  leadId,
+  field,
+  details,
+  canEdit,
+  children,
+}: {
+  leadId: string;
+  field: WaField;
+  details: LeadWaDetails | null;
+  canEdit: boolean;
+  children: React.ReactNode;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const info = details?.unverified[field];
+  if (!info) return <>{children}</>;
+  return (
+    <span className="inline-flex flex-wrap items-center justify-end gap-xs">
+      <span>{children}</span>
+      <span
+        className="inline-flex items-center gap-xs px-xs rounded-full border border-amber-300 bg-amber-50 text-amber-800 text-[11px] font-semibold"
+        title={`Filled from the candidate's WhatsApp reply on ${fmtDateTime(info.at)}. Check it on the call.`}
+      >
+        WhatsApp · unverified
+        {canEdit && (
+          <button
+            type="button"
+            disabled={busy}
+            className="hover:text-amber-950 disabled:opacity-60"
+            title="Confirm it is right"
+            aria-label={`Confirm ${WA_FIELD_LABEL[field].toLowerCase()}`}
+            onClick={async () => {
+              setBusy(true);
+              await postWaDetail(leadId, field, "confirm");
+              setBusy(false);
+              router.refresh();
+            }}
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
+              check
+            </span>
+          </button>
+        )}
+      </span>
+    </span>
+  );
+}
+
+function suggestionPatch(
+  field: WaField,
+  s: LeadWaDetails["suggestions"][WaField] & object,
+): Record<string, unknown> {
+  switch (field) {
+    case "name":
+      return { candidateName: String(s.value ?? "").trim() };
+    case "email":
+      return { email: String(s.value ?? "").trim() };
+    case "qualification":
+      return { qualificationId: String(s.value ?? "") };
+    case "dob":
+      return { dob: String(s.value ?? "") };
+    case "experience":
+      return { experienceYears: s.value == null ? null : Number(s.value), experienceText: s.text ?? "" };
+  }
+}
+
+/**
+ * Details from the candidate's WhatsApp reply that were not written on the
+ * lead — the lead already had something different, or the field is set to
+ * suggest only. One click uses it (through the normal lead edit), or dismisses it.
+ */
+function WaSuggestions({ leadId, details, canEdit }: { leadId: string; details: LeadWaDetails; canEdit: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const rows = (Object.keys(details.suggestions) as WaField[]).filter((f) => details.suggestions[f]);
+
+  async function use(field: WaField) {
+    const s = details.suggestions[field];
+    if (!s) return;
+    setBusy(field);
+    setError(null);
+    const r = await fetch(`/api/crm/leads/${leadId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(suggestionPatch(field, s)),
+    }).catch(() => null);
+    if (!r?.ok) {
+      const j = (await r?.json().catch(() => ({}))) as { message?: string } | undefined;
+      setError(j?.message || "Couldn't save that.");
+      setBusy(null);
+      return;
+    }
+    await postWaDetail(leadId, field, "used");
+    setBusy(null);
+    router.refresh();
+  }
+
+  async function dismiss(field: WaField) {
+    setBusy(field);
+    setError(null);
+    if (!(await postWaDetail(leadId, field, "dismiss"))) setError("Couldn't dismiss that.");
+    setBusy(null);
+    router.refresh();
+  }
+
+  return (
+    <div className="rounded-lg border border-amber-300 bg-amber-50 p-sm space-y-xs">
+      <p className="text-label-sm font-semibold text-amber-900">From the candidate&apos;s WhatsApp reply — check before using</p>
+      {rows.map((f) => {
+        const s = details.suggestions[f]!;
+        return (
+          <div key={f} className="flex flex-wrap items-center justify-between gap-sm text-label-sm">
+            <span className="text-amber-950">
+              <b>{WA_FIELD_LABEL[f]}:</b> {s.display}
+              {s.current ? <span className="text-amber-800"> (lead has: {s.current})</span> : null}
+            </span>
+            {canEdit && (
+              <span className="flex gap-xs">
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void use(f)}
+                  className="h-7 px-sm rounded-md bg-amber-600 text-white font-semibold hover:bg-amber-700 disabled:opacity-60"
+                >
+                  {busy === f ? "Saving…" : "Use"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void dismiss(f)}
+                  className="h-7 px-sm rounded-md border border-amber-400 text-amber-900 font-semibold hover:bg-amber-100 disabled:opacity-60"
+                >
+                  Dismiss
+                </button>
+              </span>
+            )}
+          </div>
+        );
+      })}
+      {error && <p className="text-label-sm text-error">{error}</p>}
     </div>
   );
 }
