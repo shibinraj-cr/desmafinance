@@ -26,6 +26,7 @@
  * the query lives in crm-uncontacted-leads.ts.
  */
 import type { Permissions } from "./rbac";
+import type { ContactRule } from "./desma-learn/guards";
 
 /** A lead still in New this long after assignment is "not contacted". */
 export const UNCONTACTED_AFTER_MINUTES = 120;
@@ -84,6 +85,11 @@ export type UncontactedLead = {
   assignedAt: string;
   assigneeName: string | null;
   source: string | null;
+  /**
+   * A DESMA LEARN learner: the only channels that may be used (no call link
+   * unless "call" is here, and then with the 140/1600 rule). Null otherwise.
+   */
+  desmaLearn: ContactRule | null;
 };
 
 export type UncontactedSnapshot = {

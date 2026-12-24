@@ -28,6 +28,7 @@ import {
   type UncontactedSnapshot,
 } from "@/lib/crm-uncontacted-alarm";
 import { subscribeAttention } from "./crm-attention-feed";
+import { CallRuleHint, NotAgreed, callRuleApplies, mayUse } from "./crm/DesmaLearnContact";
 
 
 function since(iso: string, now: number): string {
@@ -227,16 +228,21 @@ export function UncontactedLeadAlarm({ userId, scope }: { userId: string; scope:
                   {lead.source ? ` · ${lead.source}` : ""}
                 </p>
               </div>
-              {lead.phone ? (
-                <a
-                  href={`tel:${lead.phone}`}
-                  className="shrink-0 h-9 px-md rounded-lg border border-outline-variant text-on-surface-variant hover:bg-surface-container-low inline-flex items-center gap-xs font-mono tabular-nums text-body-md"
-                >
-                  <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
-                    call
-                  </span>
-                  {lead.phone}
-                </a>
+              {lead.desmaLearn && !mayUse(lead.desmaLearn, "call") ? (
+                <NotAgreed channel="call" allowed={lead.desmaLearn.allowed} />
+              ) : lead.phone ? (
+                <span className="shrink-0 inline-flex flex-col items-end gap-[2px]">
+                  <a
+                    href={`tel:${lead.phone}`}
+                    className="h-9 px-md rounded-lg border border-outline-variant text-on-surface-variant hover:bg-surface-container-low inline-flex items-center gap-xs font-mono tabular-nums text-body-md"
+                  >
+                    <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                      call
+                    </span>
+                    {lead.phone}
+                  </a>
+                  {callRuleApplies(lead.desmaLearn) && <CallRuleHint />}
+                </span>
               ) : null}
             </li>
           ))}

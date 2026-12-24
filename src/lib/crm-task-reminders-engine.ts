@@ -58,8 +58,10 @@ import {
   type TaskReminderChannel,
   type TaskReminderConfig,
   type ReminderSkipReason,
+  type ReminderLeadFacts,
 } from "./crm-task-reminders";
 import { isPhoneOptedOut, logAutomatedSend } from "./wa/send-policy";
+import { isEmailOptedOut } from "./email-consent";
 
 export * from "./crm-task-reminders";
 
@@ -143,6 +145,7 @@ const TASK_WITH_LEAD = {
       campaign: true,
       whatsappOptedOutAt: true,
       whatsappUndeliverableAt: true,
+      emailOptedOutAt: true,
       status: { select: { kind: true } },
       service: { select: { name: true } },
       qualification: { select: { label: true } },
@@ -422,6 +425,7 @@ export async function previewTaskReminders(
       campaign: true,
       whatsappOptedOutAt: true,
       whatsappUndeliverableAt: true,
+      emailOptedOutAt: true,
       service: { select: { name: true } },
       qualification: { select: { label: true } },
       qualificationOther: true,
@@ -477,7 +481,7 @@ async function previewWa(
   templateKey: string | null,
   variableMap: Record<string, string>,
   vars: Record<string, string>,
-  lead: { phoneE164: string | null; email: string | null; whatsappOptedOutAt: Date | null; whatsappUndeliverableAt: Date | null },
+  lead: ReminderLeadFacts,
 ): Promise<ChannelPreview> {
   const reason = !templateKey ? "not_configured" : skipReasonForChannel("whatsapp", lead);
   if (reason || !templateKey) return { available: false, reason, subject: null, body: null };
@@ -497,7 +501,7 @@ async function previewWa(
 async function previewEmail(
   templateId: string | null,
   vars: Record<string, string>,
-  lead: { email: string | null; phoneE164: string | null; whatsappOptedOutAt: Date | null; whatsappUndeliverableAt: Date | null },
+  lead: ReminderLeadFacts,
 ): Promise<ChannelPreview> {
   const reason = !templateId ? "not_configured" : skipReasonForChannel("email", lead);
   if (reason || !templateId) return { available: false, reason, subject: null, body: null };
@@ -780,6 +784,10 @@ async function evaluate(reminder: DueReminder, now: Date, config: TaskReminderCo
   // Consent is per PHONE: an opt-out recorded on another of this person's leads
   // (a re-enrollment, a duplicate) binds this one too.
   if (reminder.channel === "whatsapp" && task.lead.phoneE164 && (await isPhoneOptedOut(task.lead.phoneE164))) {
+    return { kind: "skip", reason: "opted_out" };
+  }
+  // The same rule for email, per ADDRESS (src/lib/email-consent.ts).
+  if (reminder.channel === "email" && (await isEmailOptedOut(task.lead.email))) {
     return { kind: "skip", reason: "opted_out" };
   }
 

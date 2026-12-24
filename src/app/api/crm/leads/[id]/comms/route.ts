@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { withApiHandler } from "@/lib/api";
-import { unauthorized, forbidden, notFound, badRequest } from "@/lib/http-error";
+import { HttpError, unauthorized, forbidden, notFound, badRequest } from "@/lib/http-error";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { getCrmAccess, canEditLead } from "@/lib/crm-rbac";
 import { recordLeadActivity, type CrmActivityType } from "@/lib/crm-activity";
 import { getEmailConfig, sendEmail } from "@/lib/mailer";
+import { EMAIL_OPTED_OUT_MESSAGE, isEmailOptedOut } from "@/lib/email-consent";
+import { desmaLearnRule, notConsentedMessage } from "@/lib/desma-learn/guards";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs"; // nodemailer (SMTP) for the server-side send path
@@ -55,8 +57,14 @@ export const POST = withApiHandler(async (req: Request, { params }: { params: { 
 
   const data = CommSchema.parse(await req.json().catch(() => null));
 
+  // A DESMA LEARN learner is contacted only by the channels they ticked — by a
+  // consultant as much as by an automation (src/lib/desma-learn/guards.ts).
+  const desmaLearn = await desmaLearnRule({ leadId: lead.id, phoneE164: lead.phoneE164, email: lead.email });
+
   if (data.channel === "email") {
     if (!lead.email) throw badRequest("Lead has no email address", "no_email");
+    if (desmaLearn && !desmaLearn.allowed.includes("email")) throw new HttpError(403, notConsentedMessage("email", desmaLearn), "not_consented");
+    if (await isEmailOptedOut(lead.email)) throw new HttpError(403, EMAIL_OPTED_OUT_MESSAGE, "email_opted_out");
     const subject = data.subject ?? "";
     const body = data.body ?? "";
 
@@ -99,6 +107,9 @@ export const POST = withApiHandler(async (req: Request, { params }: { params: { 
 
   if (data.channel === "whatsapp") {
     if (!lead.phoneE164) throw badRequest("Lead has no usable phone number", "no_phone");
+    if (desmaLearn && !desmaLearn.allowed.includes("whatsapp")) {
+      throw new HttpError(403, notConsentedMessage("whatsapp", desmaLearn), "not_consented");
+    }
     const text = data.body ?? "";
     const url = `https://wa.me/${lead.phoneE164.replace(/[^0-9]/g, "")}` + (text ? `?text=${encodeURIComponent(text)}` : "");
 
@@ -124,7 +135,10 @@ export const POST = withApiHandler(async (req: Request, { params }: { params: { 
     `Call logged: ${outcomeLabel}${data.durationSec ? ` (${data.durationSec}s)` : ""}`,
     { outcome: data.outcome, durationSec: data.durationSec ?? null, note: data.note ?? null },
   );
-  return NextResponse.json({ channel: "call", telUrl: lead.phone ? `tel:${lead.phone}` : null });
+  // A call already made is always logged (it is the record of what happened),
+  // but a learner who did not agree to calls gets no dialler link.
+  const mayCall = !desmaLearn || desmaLearn.allowed.includes("call");
+  return NextResponse.json({ channel: "call", telUrl: mayCall && lead.phone ? `tel:${lead.phone}` : null });
 });
 
 async function logComm(

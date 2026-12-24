@@ -8,6 +8,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   lead: { findMany: vi.fn(), updateMany: vi.fn() },
   leadActivity: { create: vi.fn() },
+  // No DESMA LEARN learner involved (src/lib/desma-learn/guards.ts).
+  desmaLearnLearner: { findMany: vi.fn(async () => []) },
   $queryRaw: vi.fn(),
 }));
 const send = vi.hoisted(() => vi.fn());

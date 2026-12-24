@@ -11,6 +11,8 @@ import { leadOwnersForPhone } from "@/lib/wa/identity";
 import { findLeadDuplicates } from "@/lib/crm-leads";
 import { assignLeadTo } from "@/lib/crm-assign";
 import { normalizeQuality } from "@/lib/crm-lead-quality";
+import { desmaLearnRule } from "@/lib/desma-learn/guards";
+import { forMobileApp, isMobileAppRequest } from "@/lib/desma-learn/mobile";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -71,7 +73,7 @@ const conversationSelect = {
  * the lead's stage, service, source and temperature come back with the messages
  * instead of costing a second round trip.
  */
-export const GET = withApiHandler(async (_req: Request, { params }: { params: { id: string } }) => {
+export const GET = withApiHandler(async (req: Request, { params }: { params: { id: string } }) => {
   const { userId, perms } = await getCurrentUserAndPermissions();
   if (!userId || !perms) throw unauthorized();
 
@@ -179,10 +181,18 @@ export const GET = withApiHandler(async (_req: Request, { params }: { params: { 
   // it would lose the assigned consultant's signal irrecoverably.
   if (conversation.unreadCount > 0 && canAct) await markConversationRead(conversation.id);
 
+  // DesGro Mobile opens the counsellor's own WhatsApp (or dialler) to these
+  // details whatever a DESMA LEARN learner agreed to, so it does not get them
+  // for one (src/lib/desma-learn/mobile.ts). Replies in the thread go through DesGro.
+  const rule = isMobileAppRequest(req)
+    ? await desmaLearnRule({ leadId: conversation.lead?.id ?? null, phoneE164: conversation.phoneE164, email: conversation.lead?.email ?? null })
+    : null;
+  const leadContact = conversation.lead ? forMobileApp({ phone: conversation.lead.phone, email: conversation.lead.email }, rule) : null;
+
   return NextResponse.json({
     conversation: {
       id: conversation.id,
-      phoneE164: conversation.phoneE164,
+      phoneE164: rule?.phoneInvolved ? null : conversation.phoneE164,
       status: conversation.status,
       awaitingReply: conversation.awaitingReply,
       lastMessageAt: conversation.lastMessageAt,
@@ -193,8 +203,8 @@ export const GET = withApiHandler(async (_req: Request, { params }: { params: { 
         ? {
             id: conversation.lead.id,
             candidateName: conversation.lead.candidateName,
-            email: conversation.lead.email,
-            phone: conversation.lead.phone,
+            email: leadContact?.email ?? null,
+            phone: leadContact?.phone ?? null,
             statusId: conversation.lead.statusId,
             serviceId: conversation.lead.serviceId,
             sourceId: conversation.lead.sourceId,

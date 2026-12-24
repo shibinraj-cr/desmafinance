@@ -30,6 +30,7 @@ import { recordLeadActivity } from "../crm-activity";
 import { notifyUnownedBroadcastReply } from "../crm-notify";
 import { resolveDefaultStatus } from "../crm-leads";
 import { logger } from "../logger";
+import { recordWhatsAppStop } from "../desma-learn/stop";
 import {
   getSetting,
   WA_MIRROR_AUTOCREATE_KEY,
@@ -411,6 +412,16 @@ export async function ingestInboundMessage(
           leadId: seen.conversation.leadId,
         };
       }
+    }
+
+    // A DESMA LEARN learner's STOP also withdraws their WhatsApp consent, and
+    // DESMA LEARN is told (src/lib/desma-learn/stop.ts). After the replay guard,
+    // so an old STOP redelivered after the learner said yes to WhatsApp again
+    // cannot withdraw that fresh consent; before the message is stored, so a
+    // failure here (it throws) leaves nothing stored, the webhook answers an
+    // error and Meta's redelivery tries the stop again.
+    if (isOptOutMessage(msg.body)) {
+      await recordWhatsAppStop(phoneE164, msg.occurredAt ?? new Date());
     }
 
     // A provider that echoes our own lead_id is more reliable than a phone

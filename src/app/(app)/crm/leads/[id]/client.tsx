@@ -22,6 +22,11 @@ import { StatusPill, TemperaturePill, type StatusOpt, type Opt, type BdeOpt } fr
 import { EnrollCelebration } from "@/components/EnrollCelebration";
 import { EnrollSheet } from "@/components/crm/EnrollSheet";
 import type { EnrollmentDTO } from "@/lib/crm-enrollment";
+import type { DesmaLearnCardDTO } from "@/lib/desma-learn/card";
+import type { DesmaLearnRule } from "@/lib/desma-learn/guards";
+import { CHANNEL_LABEL, CHANNELS, channelList, type Channel } from "@/lib/desma-learn/events";
+import { stopConfirmMessage } from "@/lib/desma-learn/consent";
+import { CallRuleNote, notAgreedTitle } from "@/components/crm/DesmaLearnContact";
 import { ENROLLMENT_STATUS_LABEL, MIN_FIRST_PAYMENT } from "@/lib/crm-enroll-confirm";
 import { formatEnrollDate } from "@/lib/crm-enroll-date";
 import { NextStepDialog, type NextStepPayload } from "@/components/crm/NextStepDialog";
@@ -220,6 +225,7 @@ const ACTIVITY_ICON: Record<string, string> = {
   AD_REFERRAL: "campaign",
   LEAD_CHECKIN_SENT: "fact_check",
   LEAD_CHECKIN_ANSWER: "rate_review",
+  CONSENT_CHANGED: "privacy_tip",
 };
 
 function Avatar({ name }: { name: string | null }) {
@@ -370,6 +376,8 @@ export function LeadDetail({
   taskReminders,
   referral,
   enrollment = null,
+  desmaLearn = null,
+  contactRule = null,
 }: {
   lead: LeadRow;
   notes: NoteRow[];
@@ -387,6 +395,14 @@ export function LeadDetail({
   referral: LeadReferralDTO;
   /** The enrollment confirmation and where Finance is with it (src/lib/crm-enrollment.ts). */
   enrollment?: EnrollmentDTO | null;
+  /** A lead from (or matched by) DESMA LEARN: what the learner agreed to (src/lib/desma-learn/card.ts). */
+  desmaLearn?: DesmaLearnCardDTO | null;
+  /**
+   * A DESMA LEARN learner is involved in this lead (linked to it, or on its
+   * number or address): the channels that may be used on it, as every sender
+   * checks them (src/lib/desma-learn/guards.ts). Null for any other lead.
+   */
+  contactRule?: DesmaLearnRule | null;
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<"overview" | "tasks" | "transactions" | "whatsapp" | "instagram" | "history">("overview");
@@ -513,8 +529,9 @@ export function LeadDetail({
           <div className="flex items-center gap-base">
             {canEdit && (
               <>
-                <CommButton icon="mail" label="Email" onClick={() => setComm("email")} />
-                <CommButton icon="chat" label="WhatsApp" onClick={() => setComm("whatsapp")} />
+                <CommButton icon="mail" label="Email" onClick={() => setComm("email")} blocked={desmaLearnBlocked(contactRule, "email")} />
+                <CommButton icon="chat" label="WhatsApp" onClick={() => setComm("whatsapp")} blocked={desmaLearnBlocked(contactRule, "whatsapp")} />
+                {/* Always opens, so a call the learner made to us can still be logged; the dialog shows no number to call when calls are not agreed. */}
                 <CommButton icon="call" label="Call" onClick={() => setComm("call")} />
               </>
             )}
@@ -554,6 +571,7 @@ export function LeadDetail({
               <Timeline lead={lead} notes={notes} timeline={timeline} canEdit={canEdit} access={access} />
             </div>
             <div className="lg:col-span-1 space-y-lg">
+              {desmaLearn && <DesmaLearnCard leadId={lead.id} data={desmaLearn} canEdit={canEdit} />}
               <DealCard
                 lead={lead}
                 masters={masters}
@@ -572,7 +590,7 @@ export function LeadDetail({
                 rewardEarned={referral.rewardEarned}
                 canSetReferrer={access.canAssign}
               />
-              <ReferralCard lead={lead} referral={referral} canSwitch={access.canAssign} />
+              <ReferralCard lead={lead} referral={referral} canSwitch={access.canAssign} contactRule={contactRule} />
             </div>
           </div>
         </>
@@ -611,6 +629,9 @@ export function LeadDetail({
       {comm === "call" && (
         <CallModal
           lead={lead}
+          // Only a learner involved through the lead or its number rules its
+          // calls: a lead that just shares a learner's address calls as usual.
+          desmaLearn={contactRule?.phoneInvolved ? contactRule.allowed : null}
           subStatuses={masters.subStatuses}
           onClose={() => setComm(null)}
           onQualityRequired={requireQuality}
@@ -635,12 +656,20 @@ export function LeadDetail({
   );
 }
 
-function CommButton({ icon, label, onClick }: { icon: string; label: string; onClick: () => void }) {
+/** Why a DESMA LEARN lead may not be contacted by this channel, or null when it may. */
+function desmaLearnBlocked(rule: DesmaLearnRule | null, channel: Channel): string | null {
+  if (!rule || rule.allowed.includes(channel)) return null;
+  return notAgreedTitle(channel, rule.allowed);
+}
+
+function CommButton({ icon, label, onClick, blocked = null }: { icon: string; label: string; onClick: () => void; blocked?: string | null }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-xs h-9 px-md rounded-lg border border-outline-variant text-on-surface-variant text-label-sm font-semibold hover:bg-surface-container-low transition"
+      disabled={!!blocked}
+      title={blocked ?? undefined}
+      className="inline-flex items-center gap-xs h-9 px-md rounded-lg border border-outline-variant text-on-surface-variant text-label-sm font-semibold hover:bg-surface-container-low transition disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
     >
       <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
         {icon}
@@ -2575,7 +2604,229 @@ function LeadInfoCard({
 const linkBtn =
   "inline-flex items-center gap-xs h-9 px-md rounded-lg border border-outline-variant text-on-surface-variant text-label-sm font-semibold hover:bg-surface-container-low transition disabled:opacity-60";
 
-function ReferralCard({ lead, referral, canSwitch }: { lead: LeadRow; referral: LeadReferralDTO; canSwitch: boolean }) {
+// ── DESMA LEARN ──────────────────────────────────────────────────────────────
+
+const TRACK_LABEL: Record<string, string> = { "nclex-rn": "NCLEX-RN", oet: "OET", iqn: "IQN", osce: "OSCE" };
+
+/** "united-kingdom" → "United Kingdom", "year-4" → "Year 4". */
+function humanizeSlug(v: string | null): string | null {
+  if (!v) return null;
+  return TRACK_LABEL[v] ?? v.split("-").map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
+}
+
+/**
+ * Where a DESMA LEARN lead came from and what the learner agreed to. The
+ * channels shown here are the only ones that may be used; "Stop contact" ends
+ * one (or all) at once, and tells DESMA LEARN about the ones the learner
+ * ticked there (a usual-rules channel is stopped in DesGro only). Coverage is how many questions
+ * were answered per area — never a score or a prediction.
+ */
+function DesmaLearnCard({ leadId, data, canEdit }: { leadId: string; data: DesmaLearnCardDTO; canEdit: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Worded by what the stop does: a channel the learner ticked is withdrawn in
+  // DESMA LEARN too; a "Not ticked (usual rules)" one is stopped here only.
+  const usualChannels = CHANNELS.filter(
+    (c) => !data.allowed.includes(c) && !data.stopped.includes(c) && !data.stoppedHere.includes(c) && !data.withdrawn.includes(c) && data.usable.includes(c),
+  );
+
+  async function stop(channel: Channel | "all") {
+    if (!confirm(stopConfirmMessage(channel, { agreed: data.allowed, usual: usualChannels }))) return;
+    setBusy(channel);
+    setError(null);
+    const res = await fetch(`/api/crm/leads/${leadId}/desma-learn/stop`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channel }),
+    });
+    setBusy(null);
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => ({}))) as { message?: string };
+      setError(payload.message || `Couldn't stop contact (HTTP ${res.status}).`);
+      return;
+    }
+    router.refresh();
+  }
+
+  const chip = (c: Channel) => {
+    const allowed = data.allowed.includes(c);
+    const stopped = data.stopped.includes(c) || data.stoppedHere.includes(c);
+    const withdrawn = data.withdrawn.includes(c);
+    // On a lead that was already in the CRM, a channel the learner did not tick
+    // keeps the lead's usual rules: only a withdrawal or a stop takes it away.
+    const usual = usualChannels.includes(c);
+    const state = allowed ? "Agreed" : stopped ? "Stopped" : withdrawn ? "Withdrawn" : usual ? "Not ticked (usual rules)" : "Not ticked";
+    const cls = allowed
+      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+      : stopped || withdrawn
+        ? "bg-red-50 text-red-800 border-red-200"
+        : "bg-surface-container-low text-on-surface-variant border-outline-variant";
+    return (
+      <div key={c} className={`flex items-center justify-between gap-xs rounded-lg border px-md py-xs text-label-sm ${cls}`}>
+        <span className="font-semibold">{CHANNEL_LABEL[c]}</span>
+        <span className="inline-flex items-center gap-xs">
+          {state}
+          {(allowed || usual) && canEdit && (
+            <button
+              type="button"
+              className="underline font-semibold disabled:opacity-60"
+              disabled={busy !== null}
+              onClick={() => stop(c)}
+            >
+              {busy === c ? "Stopping…" : "Stop contact"}
+            </button>
+          )}
+        </span>
+      </div>
+    );
+  };
+
+  const cov = data.coverage;
+  const facts = [humanizeSlug(data.track), humanizeSlug(data.destination), humanizeSlug(data.yearOfStudy)].filter(Boolean).join(" · ");
+  return (
+    <div className={cardCls}>
+      <CardHeading icon="school" color="#0ea5e9">DESMA LEARN</CardHeading>
+      <p className="text-body-md text-on-surface-variant">
+        {data.matched ? (
+          <>
+            A <strong>DESMA LEARN</strong> learner asked for a counsellor call and was linked to this existing lead (same number or
+            email). Channels they withdraw or that are stopped here may not be used; the rest keep this lead&apos;s usual rules.
+          </>
+        ) : (
+          <>
+            Source <strong>DESMA LEARN</strong>: the learner asked for a counsellor call. Contact only by the channels marked Agreed.
+          </>
+        )}
+      </p>
+      {data.refusedAt && data.allowed.length === 0 && (
+        <div className="rounded-lg bg-red-50 text-red-800 border border-red-200 px-md py-sm text-label-sm">
+          Not accepted: the learner is under 18 and there is no verified parent&apos;s consent. Do not contact.
+        </div>
+      )}
+      <div className="space-y-xs">{CHANNELS.map(chip)}</div>
+      {data.stopped.length > 0 && (
+        <p className="text-label-sm text-on-surface-variant">
+          {channelList(data.stopped)} stopped here; DESMA LEARN is being told and will confirm.
+        </p>
+      )}
+      {data.stoppedHere.length > 0 && (
+        <p className="text-label-sm text-on-surface-variant">
+          {channelList(data.stoppedHere)} stopped here. The learner never gave {data.stoppedHere.length > 1 ? "them" : "it"} in DESMA LEARN, so only
+          they can give {data.stoppedHere.length > 1 ? "them" : "it"}, there.
+        </p>
+      )}
+      {data.tickedOnlyDetails && (
+        <p className="text-label-sm text-on-surface-variant">
+          Their DESMA LEARN details below are kept here, not copied onto this lead: use them only for the channels marked Agreed.
+        </p>
+      )}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-md gap-y-xs text-label-sm">
+        {data.learnerName && (
+          <>
+            <dt className="text-on-surface-variant">Learner</dt>
+            <dd className="text-on-surface">{data.learnerName}</dd>
+          </>
+        )}
+        {data.learnerPhone && (
+          <>
+            <dt className="text-on-surface-variant">Their number</dt>
+            <dd className="text-on-surface font-mono tabular-nums">{data.learnerPhone}</dd>
+          </>
+        )}
+        {data.learnerEmail && (
+          <>
+            <dt className="text-on-surface-variant">Their email</dt>
+            <dd className="text-on-surface break-all">{data.learnerEmail}</dd>
+          </>
+        )}
+        <dt className="text-on-surface-variant">Agreed</dt>
+        <dd className="text-on-surface">{data.consentedAt ? fmtDateTime(data.consentedAt) : "—"}</dd>
+        <dt className="text-on-surface-variant">Privacy notice</dt>
+        <dd className="text-on-surface">
+          {data.noticeVersion ?? "—"}
+          {data.noticeLanguage ? ` (${data.noticeLanguage === "ml" ? "Malayalam" : data.noticeLanguage === "en" ? "English" : data.noticeLanguage})` : ""}
+        </dd>
+        <dt className="text-on-surface-variant">Age</dt>
+        <dd className="text-on-surface">
+          {data.ageBasis === "adult" ? "18 or over" : data.parentVerified ? "Under 18, parent's consent verified" : "Not confirmed"}
+        </dd>
+        {data.withdrawnAt && (
+          <>
+            <dt className="text-on-surface-variant">Withdrawn</dt>
+            <dd className="text-on-surface">
+              {fmtDateTime(data.withdrawnAt)}
+              {data.withdrawn.length ? ` (${channelList(data.withdrawn)})` : ""}
+            </dd>
+          </>
+        )}
+        {facts && (
+          <>
+            <dt className="text-on-surface-variant">Studying</dt>
+            <dd className="text-on-surface">{facts}</dd>
+          </>
+        )}
+      </dl>
+      {cov && (
+        <div className="space-y-xs">
+          <div className="text-label-sm text-on-surface-variant">
+            Coverage, not a score: questions answered per area. {cov.areasWithEnoughEvidence} of {cov.areasNeeded} areas needed have{" "}
+            {cov.perAreaNeeded} or more.
+          </div>
+          {cov.areas.length > 0 && (
+            <ul className="text-label-sm space-y-[2px]">
+              {cov.areas.map((a) => (
+                <li key={a.area} className="flex justify-between gap-xs">
+                  <span className="text-on-surface-variant truncate">{a.area}</span>
+                  <span className={a.answered >= cov.perAreaNeeded ? "text-emerald-700 font-semibold" : "text-on-surface"}>{a.answered}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {(data.usable.includes("call") || data.consented.includes("call")) && <CallRuleNote />}
+      {canEdit && data.usable.length > 0 && (
+        <button type="button" className={linkBtn} disabled={busy !== null} onClick={() => stop("all")}>
+          <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
+            block
+          </span>
+          {busy === "all" ? "Stopping…" : "Stop all contact"}
+        </button>
+      )}
+      {data.withdrawals.length > 0 && (
+        <div className="text-label-sm text-on-surface-variant space-y-[2px]">
+          {data.withdrawals.map((w) => (
+            <div key={w.id}>
+              {w.reason === "whatsapp-stop" ? "STOP on WhatsApp" : "Counsellor stop"} ({w.channels.includes("all") ? "all" : w.channels.join(", ")}), {fmtDateTime(w.createdAt)}:{" "}
+              {w.status === "sent" ? "DESMA LEARN told" : `telling DESMA LEARN${w.attempts > 0 ? ` (${w.attempts} ${w.attempts === 1 ? "try" : "tries"})` : ""}`}
+            </div>
+          ))}
+        </div>
+      )}
+      {error && <p className="text-label-sm text-error">{error}</p>}
+    </div>
+  );
+}
+
+function ReferralCard({
+  lead,
+  referral,
+  canSwitch,
+  contactRule = null,
+}: {
+  lead: LeadRow;
+  referral: LeadReferralDTO;
+  canSwitch: boolean;
+  /**
+   * A DESMA LEARN learner on this lead (guards.ts): when one is involved
+   * through the lead or its number, no WhatsApp share to it unless they agreed
+   * to WhatsApp and to marketing. A lead that only shares a learner's address
+   * shares as usual: its number is not the learner's.
+   */
+  contactRule?: DesmaLearnRule | null;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<null | "link" | "message">(null);
@@ -2651,18 +2902,29 @@ function ReferralCard({ lead, referral, canSwitch }: { lead: LeadRow; referral: 
               </span>
               {copied === "message" ? "Copied" : "Copy message"}
             </button>
-            <a
-              href={whatsappShareHref(lead.phoneE164, message)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={linkBtn}
-              title={lead.phoneE164 ? `Opens WhatsApp to ${lead.phoneE164} with the message ready` : "Opens WhatsApp to pick a chat"}
-            >
-              <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
-                send
+            {contactRule?.phoneInvolved && (!contactRule.allowed.includes("whatsapp") || !contactRule.marketing) ? (
+              // The referral message is marketing, and a DESMA LEARN learner
+              // agreed only to a counsellor call (and perhaps not to WhatsApp).
+              <span
+                className="inline-flex items-center text-caption text-on-surface-variant"
+                title="DESMA LEARN learner: they agreed to a counsellor call, not to marketing, so the referral message is not sent to their WhatsApp. Give them the link only if they ask for it."
+              >
+                No WhatsApp share (DESMA LEARN)
               </span>
-              WhatsApp
-            </a>
+            ) : (
+              <a
+                href={whatsappShareHref(lead.phoneE164, message)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={linkBtn}
+                title={lead.phoneE164 ? `Opens WhatsApp to ${lead.phoneE164} with the message ready` : "Opens WhatsApp to pick a chat"}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
+                  send
+                </span>
+                WhatsApp
+              </a>
+            )}
           </div>
         </>
       )}
@@ -3165,11 +3427,18 @@ function toLocalInput(d: Date): string {
  */
 function CallModal({
   lead,
+  desmaLearn = null,
   subStatuses,
   onClose,
   onQualityRequired,
 }: {
   lead: LeadRow;
+  /**
+   * A DESMA LEARN lead: the channels that may be used. With "call", the TRAI
+   * calling rule is shown before the number; without it, no number to call
+   * (a call the learner made can still be logged).
+   */
+  desmaLearn?: Channel[] | null;
   subStatuses: DetailMasters["subStatuses"];
   onClose: () => void;
   onQualityRequired: (gate?: QualityGate) => void;
@@ -3227,7 +3496,14 @@ function CallModal({
 
   return (
     <Modal title="Log call" onClose={onClose} busy={busy}>
-      {lead.phone ? (
+      {desmaLearn && !desmaLearn.includes("call") ? (
+        <div className="rounded-lg bg-red-50 text-red-800 border border-red-200 px-md py-sm text-label-sm">
+          {notAgreedTitle("call", desmaLearn)} Do not call this number. You can still log a call the learner made to you.
+        </div>
+      ) : desmaLearn ? (
+        <CallRuleNote />
+      ) : null}
+      {desmaLearn && !desmaLearn.includes("call") ? null : lead.phone ? (
         <a href={`tel:${lead.phone}`} className={primaryBtn + " inline-flex items-center gap-xs w-full justify-center"}>
           <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
             call

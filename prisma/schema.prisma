@@ -3346,7 +3346,18 @@ model Lead {
   /// "unsubscribe"). Set by the conversation mirror on an opt-out keyword and
   /// honoured by every broadcast. Distinct from `whatsappUndeliverableAt`, which
   /// means the number does not work — this one means they asked us not to.
+  /// Also set by the DESMA LEARN hand-off (src/lib/desma-learn/) while a
+  /// learner has not agreed to WhatsApp, or withdrew it: every automated
+  /// WhatsApp sender already honours this stamp.
   whatsappOptedOutAt DateTime?
+  /// The email twin of `whatsappOptedOutAt`: this address must not be emailed
+  /// (bulk email, task reminders, the lead page's Email, agreement invites).
+  /// Matched per ADDRESS, as the WhatsApp stamp is per number. Set today only
+  /// by the DESMA LEARN hand-off, while a learner has not agreed to email.
+  emailOptedOutAt    DateTime?
+  /// The DESMA LEARN learner this lead belongs to, when the lead came from (or
+  /// was matched by) a counsellor-call request in DESMA LEARN.
+  desmaLearn         DesmaLearnLearner?
 
   // Partner Commissions enrollments (NCLEX / OSCE / GCAN) linked to this lead.
   commissionEnrollments CommissionEnrollment[]
@@ -3400,6 +3411,157 @@ model Lead {
   @@index([altPhoneE164])
   @@index([expectedCloseDate])
   @@index([lastInquiryAt])
+}
+
+// ── DESMA LEARN hand-off (src/lib/desma-learn/, DESMA_LEARN.md) ─────────────
+// DESMA LEARN, DESMA's exam-prep app, sends a signed event when a learner says
+// yes to a counsellor call, and when they change or withdraw that consent. The
+// contract is DESMA LEARN's docs/CRM-HANDOFF.md. Only DesmaLearnLearner holds
+// contact details (the learner's own, as last sent); events and withdrawals
+// never do.
+
+/// One DESMA LEARN learner (learner.id), linked to the one lead their request
+/// created or was matched to. Holds their consent as DESMA LEARN last stated it,
+/// the readiness COVERAGE numbers (never a score), and the ordering watermark.
+model DesmaLearnLearner {
+  /// learner.id in DESMA LEARN (a UUID). The outbound withdrawal call uses it.
+  id               String    @id
+  leadId           String?   @unique
+  lead             Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  /// Highest learner.sequence applied. An event at or below it is ignored.
+  lastSequence     Int       @default(0)
+  /// Channels the learner agrees to now, as DESMA LEARN last said: whatsapp | call | email.
+  channels         String[]
+  /// Channels DesGro stopped itself (a WhatsApp STOP, a counsellor's "Stop
+  /// contact") that DESMA LEARN has not confirmed yet. Never contacted while
+  /// listed here, even if a late event still names them.
+  stoppedChannels  String[]  @default([])
+  /// The lead's opt-out stamps (whatsappOptedOutAt, emailOptedOutAt) this
+  /// hand-off set or took over, and so may lift on a fresh grant. A stamp it
+  /// did not set (the candidate's own STOP on an older lead) is never lifted.
+  heldChannels     String[]  @default([])
+  /// Channels the learner withdrew (in DESMA LEARN, or through a DesGro stop
+  /// DESMA LEARN confirmed), or that DesGro stopped on a matched lead without
+  /// the learner having ticked them (stoppedHereAt), and not given since. On a
+  /// lead the learner was matched to, only these are held back: a channel
+  /// merely not ticked in DESMA LEARN leaves the person's existing
+  /// relationship alone.
+  deniedChannels   String[]  @default([])
+  /// On a lead the learner was matched to: DesGro's own stops of a channel the
+  /// learner had not ticked in DESMA LEARN (held back on deniedChannels, and
+  /// never sent to DESMA LEARN), as { <channel>: { at, reason, sentAll } }. A
+  /// grant lifts such a stop only when it was made after it; an older grant
+  /// that arrives late leaves it in force, as one of DesGro's own stops, and
+  /// DESMA LEARN is told then (consent.ts, settleStopsHere).
+  stoppedHereAt    Json?
+  /// The learner's name and contact details as DESMA LEARN last sent them (the
+  /// consented number for WhatsApp and call, and the address). Kept so the lead
+  /// page can show them, and so the guards know the learner's number even when
+  /// it is not (or no longer) the lead's own. On a lead the learner was matched
+  /// to they are kept here only, never copied onto the lead.
+  name             String?
+  phoneE164        String?
+  email            String?
+  /// `email` as a match key (trimmed, lower case), as Lead.emailKey.
+  emailKey         String?
+  /// On a lead the learner was matched to: their DESMA LEARN number and
+  /// address as they already were on that lead when it was matched (null when
+  /// not). Those keep the lead's usual rules; a DESMA LEARN detail that was not
+  /// already on the lead may be used only for the channels the learner ticked.
+  sharedPhoneE164  String?
+  sharedEmailKey   String?
+  purposes         String[]  @default([])
+  /// "adult" (18 or over) or "parent-consent" (under 18, a verified parent's consent).
+  ageBasis         String?
+  parentVerifier   String?
+  parentVerifiedAt DateTime?
+  /// The privacy notice the learner read for the latest grant or change.
+  noticeVersion    String?
+  noticeLanguage   String?
+  /// When the learner last granted or changed consent, and last withdrew.
+  consentedAt      DateTime?
+  withdrawnAt      DateTime?
+  /// The consent record as last received (state + log; it never holds a contact detail).
+  consent          Json?
+  /// readinessCoverage as last received: questions answered per area. Coverage only.
+  coverage         Json?
+  track            String?
+  destination      String?
+  yearOfStudy      String?
+  /// Where the "yes" was given, e.g. { kind: "pathway-stop", stopId }.
+  requestedFrom    Json?
+  /// The last lead.requested was refused: under 18 without a verified parent's consent.
+  refusedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  withdrawals DesmaLearnWithdrawal[]
+
+  @@index([phoneE164])
+  @@index([emailKey])
+}
+
+/// Every event DESMA LEARN sent, once per Idempotency-Key, and what DesGro did
+/// with it. No body is kept: it can carry contact details.
+model DesmaLearnEvent {
+  idempotencyKey   String   @id
+  /// The envelope's own id.
+  eventId          String
+  /// lead.requested | consent.changed | consent.withdrawn
+  type             String
+  learnerId        String
+  sequence         Int
+  occurredAt       DateTime
+  /// applied | stale | unknown_learner | refused_under_18
+  outcome          String
+  /// The channels the learner agreed to after this event, as it reported them
+  /// (a withdrawal's remainingChannels; empty when it withdrew everything or
+  /// could not be read). No contact detail. A withdrawal that arrived before
+  /// its learner's lead uses it to hold those channels back when the older
+  /// lead arrives late.
+  reportedChannels String[] @default([])
+  receivedAt       DateTime @default(now())
+
+  @@index([learnerId, sequence])
+  @@index([receivedAt])
+}
+
+/// The outbox for DesGro → DESMA LEARN withdrawals (a WhatsApp STOP, or a
+/// counsellor's "Stop contact"), POSTed signed to DESMA LEARN's
+/// /api/crm/inbound/withdrawal by /api/cron/desma-learn, with backoff. The
+/// exact body is kept so every retry sends the same bytes under the same key.
+model DesmaLearnWithdrawal {
+  id             String            @id @default(cuid())
+  /// Sent as Idempotency-Key; one per withdrawal, reused only for its retries.
+  idempotencyKey String            @unique
+  learnerId      String
+  learner        DesmaLearnLearner @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  leadId         String?
+  /// whatsapp | call | email, or the single value "all".
+  channels       String[]
+  /// whatsapp-stop | counsellor-request
+  reason         String
+  requestedAt    DateTime
+  requestedById  String?
+  /// The JSON body sent (learnerId, channels, reason, requestedAt). No contact detail.
+  body           String
+  /// pending | sent. Never given up on: retried with backoff until DESMA LEARN
+  /// takes it, and counted as stuck from 17 tries (outbox.ts).
+  status         String            @default("pending")
+  attempts       Int               @default(0)
+  nextAttemptAt  DateTime          @default(now())
+  lastAttemptAt  DateTime?
+  /// An HTTP status or an error name, never a body.
+  lastError      String?
+  sentAt         DateTime?
+  /// What DESMA LEARN answered: { duplicate, withdrawn }.
+  result         Json?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@index([status, nextAttemptAt])
+  @@index([learnerId])
+  @@index([leadId])
 }
 
 // Admin-configurable pipeline stages / dispositions.

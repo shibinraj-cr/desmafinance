@@ -137,6 +137,13 @@ export type GuideChange = { date: string; section: string; title: string; detail
  */
 export const CRM_GUIDE_CHANGES: GuideChange[] = [
   {
+    date: "2026-12-22",
+    section: "lead-page",
+    title: "Leads from DESMA LEARN",
+    detail:
+      "A learner who asks for a counsellor call in the DESMA LEARN app becomes a lead with source **DESMA LEARN** (or a re-inquiry on their existing lead). The **DESMA LEARN** card shows the channels you may use (**Agreed**), when they agreed, and how many questions they have answered per area — coverage, not a score. On the lead page, the leads list, My Day, Tasks and the new-lead pop-up, the Email and WhatsApp links for a channel they did not agree to are switched off, and there is no number to call; **Call** still opens so you can log a call they made to you. Call only from DESMA's 140-series or 1600-series number (marked **140/1600 only**), never your own mobile. If they ask you to stop, click **Stop contact** (or **Stop all contact**). In the DesGro app these leads show no number until the app is updated.",
+  },
+  {
     date: "2026-12-09",
     section: "lead-check",
     title: "Lead Check",
@@ -858,6 +865,10 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
             ["Consultant / Lead detail", "Who owns the lead and since when; source, service, qualification, linked candidate, and **Referred by** (with the referral reward) for a referred lead."],
             ["Referral link", "The candidate's own link to share, the leads it has brought in, and their referral rewards."],
             [
+              "DESMA LEARN",
+              "Only on a lead from the DESMA LEARN app: the channels the learner agreed to (the only ones you may use), when, which privacy notice, how many questions they've answered per area (coverage, not a score), and **Stop contact**.",
+            ],
+            [
               "Tabs",
               "**Tasks**, **WhatsApp** (company-number chat), **Instagram** / **Messenger** (only for leads from an Instagram DM or a Facebook Messenger message — read-only, reply in Business Suite).",
             ],
@@ -870,7 +881,13 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
             "On a lead from a Meta form, **Qualification** is filled from the candidate's own answer on the form. Confirm it on the call — candidates sometimes tick the wrong one.",
           ],
         },
-        { kind: "warn", items: ["On a lead that isn't yours, everything is read-only."] },
+        {
+          kind: "warn",
+          items: [
+            "On a lead that isn't yours, everything is read-only.",
+            "A DESMA LEARN lead may be contacted only by the channels marked **Agreed** (on a lead that was already in the CRM, also by those marked **Not ticked (usual rules)**, on the lead's own number and email). The number and email the learner gave DESMA LEARN are on the card, not copied onto an existing lead: use them only for the channels marked **Agreed**. Call only from DESMA's 140-series or 1600-series number, never your own mobile. When the learner asks you to stop, click **Stop contact** (or **Stop all contact**) at once.",
+          ],
+        },
       ],
     },
     {

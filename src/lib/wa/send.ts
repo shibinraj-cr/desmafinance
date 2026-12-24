@@ -24,6 +24,7 @@ import { logger } from "../logger";
 import { getWaProvider } from "./registry";
 import { isSessionOpen } from "./mirror";
 import { HUMAN_REPLY_STATE, markAutomatedSend } from "./reply-state";
+import { desmaLearnBlocks } from "../desma-learn/guards";
 
 /** Longest single WhatsApp text message; Meta rejects anything above this. */
 export const WA_MAX_TEXT_LENGTH = 4096;
@@ -36,11 +37,41 @@ export type WaSendOutcome =
        * `session_closed`  — free text outside the 24h window (send a template),
        * `unsupported`     — the live transport cannot do this at all,
        * `no_conversation` — nothing to reply to,
-       * `send_failed`     — the provider rejected or the request never landed.
+       * `send_failed`     — the provider rejected or the request never landed,
+       * `not_consented`   — a DESMA LEARN learner on this number did not agree
+       *                     to WhatsApp, or withdrew it (src/lib/desma-learn/).
        */
-      reason: "session_closed" | "unsupported" | "no_conversation" | "send_failed";
+      reason: "session_closed" | "unsupported" | "no_conversation" | "send_failed" | "not_consented";
       detail: string;
     };
+
+/** The HTTP status a route answers for a failed send. */
+export function waSendFailureStatus(reason: Extract<WaSendOutcome, { ok: false }>["reason"]): number {
+  switch (reason) {
+    case "session_closed":
+      return 409;
+    case "unsupported":
+      return 503;
+    case "no_conversation":
+      return 404;
+    case "not_consented":
+      return 403;
+    default:
+      return 502;
+  }
+}
+
+/**
+ * Consent, before anything is sent: a DESMA LEARN learner is contacted only on
+ * the channels they ticked, and never on one they withdrew — by a person as
+ * much as by an automation, so it is checked here, where every send passes.
+ * A WhatsApp STOP on its own still only ends marketing (the stamp the
+ * automated senders honour); a consultant may still answer the candidate.
+ */
+async function consentBlock(conversation: { phoneE164: string; leadId: string | null }): Promise<WaSendOutcome | null> {
+  const detail = await desmaLearnBlocks("whatsapp", { leadId: conversation.leadId, phoneE164: conversation.phoneE164 });
+  return detail ? { ok: false, reason: "not_consented", detail } : null;
+}
 
 export type WaSendInput = {
   conversationId: string;
@@ -94,6 +125,8 @@ export async function sendWaMessage(input: WaSendInput): Promise<WaSendOutcome> 
   if (body && body.length > WA_MAX_TEXT_LENGTH) {
     return { ok: false, reason: "send_failed", detail: `Message exceeds ${WA_MAX_TEXT_LENGTH} characters` };
   }
+  const blocked = await consentBlock(conversation);
+  if (blocked) return blocked;
 
   // The gate. A template is always legal; free text is not, and the window is
   // checked here rather than trusted from the client — a stale tab is exactly
@@ -176,6 +209,8 @@ export async function sendWaVoiceNote(input: {
     select: { id: true, phoneE164: true, leadId: true, sessionExpiresAt: true },
   });
   if (!conversation) return { ok: false, reason: "no_conversation", detail: "Conversation not found" };
+  const blocked = await consentBlock(conversation);
+  if (blocked) return blocked;
 
   if (!isSessionOpen(conversation.sessionExpiresAt)) {
     return {

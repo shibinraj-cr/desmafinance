@@ -5,6 +5,7 @@
 import { prisma } from "./prisma";
 import { NEW_LEAD_STATUS_CODE } from "./crm-leads";
 import { outboundContactWhere } from "./crm-team";
+import { desmaLearnRules } from "./desma-learn/guards";
 import {
   UNCONTACTED_LIST_LIMIT,
   uncontactedCutoff,
@@ -60,6 +61,7 @@ export async function uncontactedLeadsFor(
           id: true,
           candidateName: true,
           phone: true,
+          phoneE164: true,
           assignedAt: true,
           createdAt: true,
           source: { select: { label: true } },
@@ -69,6 +71,9 @@ export async function uncontactedLeadsFor(
     : [];
   const order = new Map(pageIds.map((id, i) => [id, i]));
   rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+  // Every 20 minutes this pops up with a Call button: never one for a DESMA
+  // LEARN learner who did not agree to calls.
+  const rules = rows.length ? await desmaLearnRules(rows) : {};
 
   return {
     scope,
@@ -81,6 +86,7 @@ export async function uncontactedLeadsFor(
       assignedAt: (l.assignedAt ?? l.createdAt).toISOString(),
       assigneeName: l.assignedTo?.leadPulseRole?.displayName ?? l.assignedTo?.username ?? null,
       source: l.source?.label ?? null,
+      desmaLearn: rules[l.id] ?? null,
     })),
   };
 }

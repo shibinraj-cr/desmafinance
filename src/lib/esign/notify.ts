@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { fillTemplate } from "@/lib/crm";
 import { recordLeadActivity } from "@/lib/crm-activity";
 import { friendlySmtpError, getEmailConfig, sendEmail } from "@/lib/mailer";
+import { EMAIL_OPTED_OUT_MESSAGE, isEmailOptedOut } from "@/lib/email-consent";
 import { renderTemplatePreview } from "@/lib/wa/cloud-provider";
 import { findOrCreateConversationForLead } from "@/lib/wa/mirror";
 import { sendWaMessage } from "@/lib/wa/send";
@@ -90,6 +91,9 @@ async function sendInviteEmail(input: NotifyInput): Promise<ChannelResult> {
   const base = { channel: "email" as const, to: maskEmail(to) };
   const cfg = await getEmailConfig().catch(() => null);
   if (!cfg) return { ...base, ok: false, detail: "Email is not set up (CRM → Settings → Integrations)." };
+  // An address that may not be emailed is never sent the invite (the signing
+  // link can be shared another way the person agreed to).
+  if (await isEmailOptedOut(to)) return { ...base, ok: false, detail: EMAIL_OPTED_OUT_MESSAGE };
   const { subject, text } = inviteEmail(input);
   try {
     const { messageId } = await sendEmail(cfg, { to, subject, text });

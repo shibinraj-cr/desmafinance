@@ -110,7 +110,7 @@ export type ReminderSkipReason =
 export const SKIP_REASON_LABELS: Record<ReminderSkipReason, string> = {
   no_phone: "No usable phone number on the lead.",
   no_email: "No email address on the lead.",
-  opted_out: "The candidate opted out of WhatsApp.",
+  opted_out: "The candidate opted out of this channel.",
   undeliverable: "Meta reported this number as undeliverable.",
   cooldown: "The candidate was already reminded about another task recently.",
   lead_closed: "The lead was marked lost.",
@@ -125,6 +125,8 @@ export type ReminderLeadFacts = {
   email: string | null;
   whatsappOptedOutAt: Date | null;
   whatsappUndeliverableAt: Date | null;
+  /** This address must not be emailed (src/lib/email-consent.ts). Absent reads as not opted out. */
+  emailOptedOutAt?: Date | null;
 };
 
 /**
@@ -145,6 +147,7 @@ export function skipReasonForChannel(
     if (!lead.phoneE164) return "no_phone";
     return null;
   }
+  if (lead.emailOptedOutAt) return "opted_out";
   if (!lead.email?.trim()) return "no_email";
   return null;
 }

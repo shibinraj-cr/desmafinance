@@ -17,6 +17,8 @@ vi.mock("@/lib/prisma", () => ({
       updateMany: (a: unknown) => updateMany(a),
     },
     waMessage: { create: (a: unknown) => create(a) },
+    // No DESMA LEARN learner on this number (src/lib/desma-learn/guards.ts).
+    desmaLearnLearner: { findMany: async () => [] },
   },
 }));
 vi.mock("@/lib/crm-activity", () => ({ recordLeadActivity: (a: unknown) => recordLeadActivity(a) }));
