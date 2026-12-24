@@ -3263,6 +3263,15 @@ model Lead {
   // range in buildLeadWhere), and is shown/edited on the lead detail.
   dob DateTime? @db.Date
 
+  // Nursing work experience, as the candidate (or a BDE) gave it. Years as a
+  // number for filters and exports (0 = fresher, one decimal: 1.5 = a year and
+  // a half); the words beside it keep what a number can't — department,
+  // country ("2 yrs ICU, Saudi"). Either may be set without the other: "2019
+  // to 2022 at Lisie" is text only. Filled from WhatsApp by the details
+  // auto-ask (src/lib/crm-wa-chase.ts), editable on the lead detail.
+  experienceYears Decimal? @db.Decimal(4, 1)
+  experienceText  String?
+
   // Candidate's country (free-form name picked from the full country dropdown,
   // e.g. "India", "Australia"). Optional — drives the leads list country
   // column/filter and is shown/edited on the lead detail.
@@ -3339,6 +3348,7 @@ model Lead {
   // One row per time the lead was given to a BDE (the daily lead report's unit).
   contactAssignments    CrmLeadAssignment[]
   checkins              CrmLeadCheckin[]
+  detailsChase          WaDetailsChase?
   // Handovers this lead was created from ('created') or matched to ('duplicate').
   handovers             CrmLeadHandover[]
 
@@ -3760,6 +3770,79 @@ model CrmLeadAssignment {
   @@index([userId, contactDueAt]) // due today / carried in
   @@index([contactStatus, contactDueAt]) // the cron: pending past due
   @@index([leadId, endedAt]) // the open row for a lead
+}
+
+/// WhatsApp details auto-ask: a lead created by a NEW number messaging the
+/// company WhatsApp is asked for its name, email and qualification at once (free
+/// text, inside the 24-hour window), then followed up with approved templates
+/// every few days. No reply after the last one moves the lead to a configured
+/// stage. Any reply ends it, and the details in the reply fill the lead's blanks.
+/// One row per lead. Rules: src/lib/crm-wa-chase.ts; database side and sweep:
+/// src/lib/crm-wa-chase-data.ts.
+model WaDetailsChase {
+  id             String @id @default(cuid())
+  leadId         String @unique
+  lead           Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  conversationId String
+  phoneE164      String
+  /// The lead's stage when the chase began. The chase stops if it changes.
+  startStatusId  String
+
+  /// 'running' | 'replied' (the candidate answered) | 'moved' (no reply, moved
+  /// to the target stage) | 'stopped' (see stopReason) | 'failed' (a send
+  /// failed; never retried, so nothing is sent twice) | 'shadow' (shadow mode:
+  /// replies are read into `suggestions`, nothing is sent or written) |
+  /// 'holdout' (left out of the pilot share; nothing happens — the comparison
+  /// group).
+  status     String  @default("running")
+  stopReason String?
+  /// The last failure or skip, in words an admin can act on.
+  detail     String?
+
+  /// Messages sent: 1 = the first ask, then one per follow-up.
+  sentCount    Int       @default(0)
+  lastSentAt   DateTime?
+  /// When the next follow-up, or the stage move, is due. Null once finished.
+  nextActionAt DateTime?
+
+  repliedAt      DateTime?
+  /// Lead fields filled from the candidate's replies ("name", "email", ...).
+  filledFields   String[]  @default([])
+  /// The one free-text "could you also share …" sent after a partial reply.
+  missingAskedAt DateTime?
+  /// The thank-you sent once every detail is in.
+  thankedAt      DateTime?
+
+  movedAt         DateTime?
+  movedToStatusId String?
+
+  /// Fields the chase WROTE on the lead: { field: { value, text?, display, at,
+  /// messageId?, confirmedAt? } }. Backs the "WhatsApp · unverified" chip, and
+  /// a marked correction may only replace a value still equal to this one.
+  provenance  Json?
+  /// Values the candidate gave that were NOT written — the field already held
+  /// something different, the field is suggestion-only in settings, or the
+  /// chase is in shadow mode. Same shape; the lead detail offers Use / Dismiss.
+  suggestions Json?
+  /// When the automatic answer to her reply is due: a few quiet minutes after
+  /// her latest message, so "Anjali" / "GNM" / "2 years" sent one by one get
+  /// one answer, not three. Null when no answer is pending.
+  answerDueAt       DateTime?
+  /// The one "a counsellor will reply personally" sent after a question.
+  heldAt            DateTime?
+  /// The owner was told the details are complete ("call now").
+  detailsNotifiedAt DateTime?
+  /// She asked for a call (replied CALL / tapped "Please call me"): the owner
+  /// was told, and nothing automatic is said to her after it.
+  callRequestedAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// The sweep's queries: running chases whose next action is due, and
+  /// replied ones whose answer is due.
+  @@index([status, nextActionAt])
+  @@index([status, answerDueAt])
 }
 
 /// Lead Handling Check: one WhatsApp check-in per assignment, sent a set time

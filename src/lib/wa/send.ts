@@ -64,6 +64,13 @@ export type WaSendInput = {
    * reminder engine) passes false so the send is not logged twice.
    */
   recordActivity?: boolean;
+  /**
+   * An automation answering what the candidate just wrote ("thank you, a
+   * counsellor will call you") passes true, so the thread stays in Needs reply:
+   * she is still waiting for a person. Default false — an automated send
+   * moves a waiting thread to "Bot replied" (see ./reply-state).
+   */
+  keepAwaitingReply?: boolean;
 };
 
 /**
@@ -310,7 +317,7 @@ async function recordSentMessage(
     where: { id: conversation.id },
     data: { lastMessageAt: now, status: "open", ...(input.sentById ? HUMAN_REPLY_STATE : {}) },
   });
-  if (!input.sentById) await markAutomatedSend(conversation.id);
+  if (!input.sentById && !input.keepAwaitingReply) await markAutomatedSend(conversation.id);
 
   // Unlike inbound (deliberately silent, or a chatty thread would bury the
   // timeline), an outbound message is something a consultant DID — the same

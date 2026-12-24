@@ -15,7 +15,7 @@ export default function TermsPage() {
       <div className={styles.wrap}>
         <header className={styles.header}>
           <h1 className={styles.h1}>Terms and Conditions</h1>
-          <p className={styles.dates}>Effective date: 27 October 2026 · Last updated: 27 October 2026</p>
+          <p className={styles.dates}>Effective date: 27 October 2026 · Last updated: 22 December 2026</p>
         </header>
 
         <h2 id="about" className={styles.h2}>1. About these terms</h2>
@@ -91,6 +91,13 @@ export default function TermsPage() {
           <li>
             <strong>Marketing messages:</strong> information about courses, intakes, events and offers. We send these
             only to people who have contacted us or given us their number.
+          </li>
+          <li>
+            <strong>Automatic replies:</strong> when you first message us, we may reply automatically asking for your
+            name, qualification, experience, email and date of birth, and send a few reminders if you have not
+            answered. You do not have to answer: reply <strong>CALL</strong> to talk to a counsellor instead, or{" "}
+            <strong>STOP</strong> to stop automated messages. Our{" "}
+            <Link href="/privacy-policy#whatsapp-details">privacy policy</Link> explains how we use what you send.
           </li>
         </ul>
 

@@ -104,6 +104,13 @@ describe("extractTypedName", () => {
   it("trims greetings and 'I am' off a details message", () => {
     expect(extractTypedName("Hi, I am Anjali, 9876543210", QUALS)).toBe("Anjali");
   });
+  it("lets a qualification mark a details message only when asked to (WhatsApp)", () => {
+    expect(extractTypedName("Anjali, BSc Nursing", QUALS)).toBeNull();
+    expect(extractTypedName("Anjali, BSc Nursing", QUALS, { qualificationMarksDetails: true })).toBe("Anjali");
+    expect(extractTypedName("BSc Nursing\nAnjali Mary", QUALS, { qualificationMarksDetails: true })).toBe("Anjali Mary");
+    // A question that names a qualification is still not a name.
+    expect(extractTypedName("Is BSc Nursing enough for Germany?", QUALS, { qualificationMarksDetails: true })).toBeNull();
+  });
   it("takes nothing from a message without a phone or email (unless labelled)", () => {
     expect(extractTypedName("I am interested", QUALS)).toBeNull();
     expect(extractTypedName("Thomas Cook", QUALS)).toBeNull();
@@ -120,6 +127,26 @@ describe("extractTypedName", () => {
   it("stops at the first real segment — a later place is not the person", () => {
     expect(extractTypedName("Anjali, Kerala, 9876543210", QUALS)).toBe("Anjali");
     expect(extractTypedName("Planning for Australia, 9876543210, Anjali", QUALS)).toBeNull();
+  });
+  it("never reads a place, a destination or a field word as a name", () => {
+    const wa = { qualificationMarksDetails: true };
+    expect(extractTypedName("GNM, fresher", QUALS, wa)).toBeNull();
+    expect(extractTypedName("UK, GNM", QUALS, wa)).toBeNull();
+    expect(extractTypedName("Kerala, GNM", QUALS, wa)).toBeNull();
+    expect(extractTypedName("Kerala, anjali@gmail.com", QUALS)).toBeNull();
+    expect(extractTypedName("Sorry, 9876543210", QUALS)).toBeNull();
+  });
+  it("a later label ends an explicit name", () => {
+    expect(extractTypedName("Name: Anjali Experience: 2 years", QUALS)).toBe("Anjali");
+  });
+});
+
+describe("extractPhone never reads a date or a list as a number", () => {
+  it("cuts the date off a number typed after it", () => {
+    expect(extractPhone("12/03/1998 9876543210")).toEqual({ raw: "9876543210", e164: "+919876543210" });
+  });
+  it("does not join list lines into one number", () => {
+    expect(extractPhone("4. 2\n5. 12.03.1998")).toBeNull();
   });
 });
 
