@@ -395,7 +395,8 @@ describe("calcLine", () => {
     expect(c.totalLeaveForLop).toBe(0);
     expect(c.basicAfterLop).toBe(10000);
     expect(c.salaryBeforeEsi).toBe(20000);
-    // ESI employee 0.75%, employer 3.75% (DESMA's rate).
+    // No ESI rule passed → the built-in fallback (0.75% / 3.75%, the rates
+    // hard-coded before HrEsiRule); real runs pass the period's rule.
     expect(c.esiEmployee).toBe(150);
     expect(c.esiEmployer).toBe(750);
     expect(c.esiEmployee).toBe(Math.round(20000 * ESI_EMPLOYEE_RATE));

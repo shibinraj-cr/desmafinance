@@ -62,11 +62,19 @@ export default async function EmployeeDetailPage({ params }: { params: { id: str
   const currentYear = leaveYearForDate(new Date());
   const today = new Date();
   const todayDate = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
-  const [leaveLedger, leaveYears, activePf] = await Promise.all([
+  const [leaveLedger, leaveYears, activePf, activeEsi] = await Promise.all([
     computeMonthlyLeaveLedger(employee.id, currentYear, { fill: "full" }),
     leaveLedgerYears(employee.id),
     // Statutory PF rule in force today — drives the structure form's live preview.
     prisma.hrPfRule.findFirst({
+      where: {
+        effectiveFrom: { lte: todayDate },
+        OR: [{ effectiveTo: null }, { effectiveTo: { gte: todayDate } }],
+      },
+      orderBy: { effectiveFrom: "desc" },
+    }),
+    // Statutory ESI rule in force today — same purpose.
+    prisma.hrEsiRule.findFirst({
       where: {
         effectiveFrom: { lte: todayDate },
         OR: [{ effectiveTo: null }, { effectiveTo: { gte: todayDate } }],
@@ -170,6 +178,15 @@ export default async function EmployeeDetailPage({ params }: { params: { id: str
               employeeRatePct: Number(activePf.employeeRatePct),
               employerRatePct: Number(activePf.employerRatePct),
               effectiveFrom: activePf.effectiveFrom.toISOString().slice(0, 10),
+            }
+          }
+          esiRule={
+            !activeEsi ? null : {
+              code: activeEsi.code,
+              wageCeiling: Number(activeEsi.wageCeiling),
+              employeeRatePct: Number(activeEsi.employeeRatePct),
+              employerRatePct: Number(activeEsi.employerRatePct),
+              effectiveFrom: activeEsi.effectiveFrom.toISOString().slice(0, 10),
             }
           }
           canEdit={canApproveHr(perms)}

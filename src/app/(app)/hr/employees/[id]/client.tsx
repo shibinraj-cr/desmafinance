@@ -76,6 +76,15 @@ type PfRuleLite = {
   effectiveFrom: string;
 } | null;
 
+/** The statutory ESI rule in force today (null until the rules are seeded). */
+type EsiRuleLite = {
+  code: string;
+  wageCeiling: number;
+  employeeRatePct: number;
+  employerRatePct: number;
+  effectiveFrom: string;
+} | null;
+
 const DEFAULT_PCTS = { hraPct: 40, conveyancePct: 20, medicalPct: 25, specialPct: 15 };
 
 function suggestPT(gross: number) {
@@ -170,6 +179,7 @@ export function EmployeeEditor({
   canEdit,
   leaveTab,
   pfRule,
+  esiRule,
 }: {
   employee: EmpDraft;
   shifts: ShiftLite[];
@@ -185,6 +195,7 @@ export function EmployeeEditor({
   canEdit: boolean;
   leaveTab: LeaveTabData;
   pfRule: PfRuleLite;
+  esiRule: EsiRuleLite;
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<"profile" | "org" | "salary" | "leave">("profile");
@@ -581,6 +592,7 @@ export function EmployeeEditor({
           structures={structures}
           canEdit={canEdit}
           pfRule={pfRule}
+          esiRule={esiRule}
         />
       )}
 
@@ -594,11 +606,13 @@ function SalaryStructureTab({
   structures,
   canEdit,
   pfRule,
+  esiRule,
 }: {
   employeeId: string;
   structures: Structure[];
   canEdit: boolean;
   pfRule: PfRuleLite;
+  esiRule: EsiRuleLite;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -623,8 +637,13 @@ function SalaryStructureTab({
   const gross = basic + hra + conveyance + medical + special;
   const ptSlab = suggestPT(gross);
   const ptToUse = draft.autoPT ? ptSlab : draft.professionalTax;
-  const esiEligible = gross > 0 && gross <= 21000 && draft.esiApplicable;
-  const esiEmp = esiEligible ? Math.round(gross * 0.0075) : 0;
+  // ESI under the statutory rule active today (Payroll → Statutory Settings →
+  // ESI); the built-in 0.75% / 3.75% / ₹21,000 only until the rules are seeded.
+  const esiCeil = esiRule?.wageCeiling ?? 21000;
+  const esiEePct = esiRule?.employeeRatePct ?? 0.75;
+  const esiErPct = esiRule?.employerRatePct ?? 3.75;
+  const esiEligible = gross > 0 && gross <= esiCeil && draft.esiApplicable;
+  const esiEmp = esiEligible ? Math.round((gross * esiEePct) / 100) : 0;
   // PF under the statutory rule active TODAY (effective-dated master data —
   // the ₹15,000 figures remain only as a fallback until the rules are
   // seeded). "actual" basis contributes on full PF wages, uncapped; VPF is an
@@ -641,7 +660,7 @@ function SalaryStructureTab({
   const pfEmp = pfEmpStatutory + pfVpf;
   const netTakeHome = gross - esiEmp - pfEmp - ptToUse;
   // Employer-side statutory contributions sit on top of gross: CTC = gross + employer PF + employer ESI.
-  const esiEr = esiEligible ? Math.round(gross * 0.0375) : 0;
+  const esiEr = esiEligible ? Math.round((gross * esiErPct) / 100) : 0;
   const pfEr = draft.pfApplicable ? Math.round(pfBase * pfErRate) : 0;
   const ctc = gross + pfEr + esiEr;
 
@@ -846,7 +865,7 @@ function SalaryStructureTab({
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-sm text-label-sm mt-md">
               <Stat label="Gross (monthly)" value={`₹${gross.toLocaleString("en-IN")}`} hero />
-              <Stat label="ESI (E) 0.75%" value={`₹${esiEmp.toLocaleString("en-IN")}`} />
+              <Stat label={`ESI (E) ${esiEePct}%`} value={`₹${esiEmp.toLocaleString("en-IN")}`} />
               <Stat
                 label={
                   draft.pfBasis === "actual"
@@ -870,7 +889,7 @@ function SalaryStructureTab({
                 }
                 value={`₹${pfEr.toLocaleString("en-IN")}`}
               />
-              <Stat label="ESI (Employer) 3.75%" value={`₹${esiEr.toLocaleString("en-IN")}`} />
+              <Stat label={`ESI (Employer) ${esiErPct}%`} value={`₹${esiEr.toLocaleString("en-IN")}`} />
               <Stat label="CTC (monthly)" value={`₹${ctc.toLocaleString("en-IN")}`} hero />
               <Stat label="CTC (annual)" value={`₹${(ctc * 12).toLocaleString("en-IN")}`} hero />
             </div>
@@ -882,8 +901,8 @@ function SalaryStructureTab({
               />
               <p className="text-on-surface-variant text-caption md:text-label-sm self-center">
                 {esiEligible
-                  ? `ESI active (gross ≤ ₹21,000).`
-                  : `ESI inactive (gross > ₹21,000 or disabled).`}{" "}
+                  ? `ESI active (gross ≤ ₹${esiCeil.toLocaleString("en-IN")}).`
+                  : `ESI inactive (gross > ₹${esiCeil.toLocaleString("en-IN")} or disabled).`}{" "}
                 PT slab suggested: ₹{ptSlab}.{" "}
                 {pfRule
                   ? `PF rule ${pfRule.code}: ₹${pfRule.wageCeiling.toLocaleString("en-IN")} ceiling, effective ${pfRule.effectiveFrom}.`

@@ -3,7 +3,12 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { canApproveHr, isHrUser } from "@/lib/hr-rbac";
-import { DEFAULT_ALLOWANCE_PCTS, suggestProfessionalTax, deriveBreakdown } from "@/lib/hr-salary-engine";
+import {
+  DEFAULT_ALLOWANCE_PCTS,
+  suggestProfessionalTax,
+  deriveBreakdown,
+  isEsiApplicable,
+} from "@/lib/hr-salary-engine";
 
 const Schema = z.object({
   effectiveFrom: z.string().min(7),
@@ -54,7 +59,19 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
   // Auto-derive ESI applicability and PT if not provided.
   const breakdown = deriveBreakdown(d.basic, d);
-  const esiApplicable = d.esiApplicable ?? breakdown.gross <= 21000;
+  let esiApplicable = d.esiApplicable;
+  if (esiApplicable === undefined) {
+    // Default from the gross ceiling of the ESI rule in force on the
+    // structure's effective date (₹21,000 until the rules are seeded).
+    const esiRule = await prisma.hrEsiRule.findFirst({
+      where: {
+        effectiveFrom: { lte: effectiveFrom },
+        OR: [{ effectiveTo: null }, { effectiveTo: { gte: effectiveFrom } }],
+      },
+      orderBy: { effectiveFrom: "desc" },
+    });
+    esiApplicable = isEsiApplicable(breakdown.gross, esiRule ? Number(esiRule.wageCeiling) : undefined);
+  }
   const professionalTax = d.professionalTax ?? suggestProfessionalTax(breakdown.gross);
 
   // PF basis / VPF carry forward from the latest structure when the caller
