@@ -25,6 +25,7 @@ import {
   type LeadCheckConfig,
 } from "./crm-lead-check";
 import { summarise, type CheckinDelivery, type CheckinRow, type CheckinSummary } from "./crm-lead-check-view";
+import { listLeadCheckConsultants, type LeadCheckConsultant } from "./crm-lead-check-consultants";
 import { parseSpec } from "./wa/templates";
 import { getWaProvider } from "./wa/registry";
 
@@ -231,6 +232,8 @@ export type LeadCheckSettingsView = {
   /** Problems with the chosen template; empty when it is ready. */
   templateProblems: string[];
   cloudReady: boolean;
+  /** Every L2 on the roster, and whether their candidates are asked. */
+  consultants: LeadCheckConsultant[];
 };
 
 export async function readLeadCheckSettings(): Promise<LeadCheckSettingsView> {
@@ -256,6 +259,7 @@ export async function readLeadCheckSettings(): Promise<LeadCheckSettingsView> {
     templates,
     templateProblems: chosen ? chosen.problems : checkinTemplateProblems(null),
     cloudReady: provider?.key === "cloud",
+    consultants: await listLeadCheckConsultants(),
   };
 }
 

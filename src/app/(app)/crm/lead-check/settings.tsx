@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { CHECKIN_ANSWER_LABEL, CHECKIN_BUTTON_ORDER, type CheckinAnswer } from "@/lib/crm-lead-check";
+import { LEAD_CHECK_DECIDED_EVENT } from "@/components/LeadCheckApprovalPrompt";
+import type { LeadCheckConsultant } from "@/lib/crm-lead-check-consultants";
 import type { LeadCheckSettingsView } from "@/lib/crm-lead-check-dashboard-data";
 
 const DELAYS = [12, 24, 36, 48];
@@ -23,6 +25,8 @@ export function LeadCheckSettings({ onClose, onSaved }: { onClose: () => void; o
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [testTo, setTestTo] = useState("");
   const [testing, setTesting] = useState(false);
+  const [deciding, setDeciding] = useState<string | null>(null);
+  const [consultantError, setConsultantError] = useState<string | null>(null);
 
   function load(v: LeadCheckSettingsView) {
     setView(v);
@@ -38,6 +42,18 @@ export function LeadCheckSettings({ onClose, onSaved }: { onClose: () => void; o
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
       .then(load)
       .catch(() => setMessage({ ok: false, text: "Couldn't load the settings." }));
+  }, []);
+
+  // An answer given in the pop-up updates the list here, and only the list: the
+  // rest of the panel may hold unsaved edits.
+  useEffect(() => {
+    const refresh = () =>
+      void fetch("/api/crm/lead-check/settings")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((v: LeadCheckSettingsView | null) => v && setView((cur) => cur && { ...cur, consultants: v.consultants }))
+        .catch(() => undefined);
+    window.addEventListener(LEAD_CHECK_DECIDED_EVENT, refresh);
+    return () => window.removeEventListener(LEAD_CHECK_DECIDED_EVENT, refresh);
   }, []);
 
   const chosen = view?.templates.find((t) => t.value === template);
@@ -63,6 +79,27 @@ export function LeadCheckSettings({ onClose, onSaved }: { onClose: () => void; o
       setMessage({ ok: false, text: e instanceof Error ? e.message : "Couldn't save." });
     } finally {
       setSaving(false);
+    }
+  }
+
+  // Saved on the click, apart from the Save button: it must not carry along
+  // half-edited wording from the rest of the panel.
+  async function decide(userId: string, decision: "on" | "off") {
+    setDeciding(userId);
+    setConsultantError(null);
+    try {
+      const res = await fetch("/api/crm/lead-check/consultants", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, decision }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.error?.message ?? body?.message ?? "Couldn't save that.");
+      setView((v) => v && { ...v, consultants: body.consultants });
+    } catch (e) {
+      setConsultantError(e instanceof Error ? e.message : "Couldn't save that.");
+    } finally {
+      setDeciding(null);
     }
   }
 
@@ -108,6 +145,8 @@ export function LeadCheckSettings({ onClose, onSaved }: { onClose: () => void; o
               </span>
             </span>
           </label>
+
+          <Consultants list={view.consultants} busyId={deciding} error={consultantError} onDecide={decide} />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-md">
             <label className="flex flex-col gap-xs">
@@ -206,5 +245,66 @@ export function LeadCheckSettings({ onClose, onSaved }: { onClose: () => void; o
         </>
       )}
     </section>
+  );
+}
+
+/** Every L2 consultant and whether their candidates are asked. L1s never are, so they aren't listed. */
+function Consultants({
+  list,
+  busyId,
+  error,
+  onDecide,
+}: {
+  list: LeadCheckConsultant[];
+  busyId: string | null;
+  error: string | null;
+  onDecide: (userId: string, decision: "on" | "off") => void;
+}) {
+  const on = list.filter((c) => c.active && c.decision === "on").length;
+  return (
+    <div className="flex flex-col gap-xs">
+      <div className="text-body-md font-semibold text-on-surface">L2 consultants</div>
+      <p className="text-caption text-on-surface-variant">
+        On for {on} of {list.filter((c) => c.active).length} active. Saves as you click. L1 and inactive consultants are never included.
+      </p>
+      {list.length === 0 ? (
+        <p className="text-body-md text-on-surface-variant">No L2 consultants on the Team Roster.</p>
+      ) : (
+        <ul className="rounded-lg border border-outline-variant divide-y divide-outline-variant">
+          {list.map((c) => (
+            <li key={c.userId} className="flex flex-wrap items-center gap-sm px-md py-sm">
+              <span className={"text-body-md flex-1 min-w-[140px] " + (c.active ? "text-on-surface" : "text-on-surface-variant")}>{c.name}</span>
+              {!c.active ? (
+                <span className="text-caption text-on-surface-variant">Inactive, nothing is sent</span>
+              ) : (
+                <>
+                  {c.decision === "pending" && (
+                    <span className="text-caption font-semibold text-amber-900 bg-amber-50 rounded-full px-sm py-[2px]">Waiting for a decision</span>
+                  )}
+                  <span role="group" aria-label={`Lead Check for ${c.name}`} className="inline-flex rounded-lg border border-outline-variant overflow-hidden">
+                    {(["on", "off"] as const).map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        disabled={busyId !== null}
+                        aria-pressed={c.decision === d}
+                        onClick={() => c.decision !== d && onDecide(c.userId, d)}
+                        className={
+                          "h-8 px-md text-label-sm font-semibold disabled:opacity-60 " +
+                          (c.decision === d ? "bg-primary text-on-primary" : "text-on-surface-variant")
+                        }
+                      >
+                        {d === "on" ? "On" : "Off"}
+                      </button>
+                    ))}
+                  </span>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p className="text-caption text-red-700">{error}</p>}
+    </div>
   );
 }

@@ -9,6 +9,8 @@ import {
   leadPulseRoleLabel,
   type LeadPulseRoleSlug,
 } from "@/lib/lead-pulse-rbac";
+import type { LeadCheckDecision } from "@/lib/crm-lead-check";
+import { LEAD_PULSE_TOKENS } from "../_theme";
 
 type RosterRow = {
   id: string;
@@ -21,6 +23,9 @@ type RosterRow = {
   regionFocus: string[];
   active: boolean;
   sendAssignIntro: boolean;
+  /** False once the user can no longer sign in: no automation runs for them. */
+  loginActive: boolean;
+  leadCheck: LeadCheckDecision;
 };
 
 type RegionOption = { code: string; label: string };
@@ -386,6 +391,16 @@ function RosterRow({ row, regions }: { row: RosterRow; regions: RegionOption[] }
               </div>
             )
           )}
+          {!editing && row.role === "l2" && row.active && row.loginActive && (
+            <div
+              className="mt-[6px] flex items-center gap-[4px] text-[11px]"
+              style={{ color: "var(--lp-on-surface-variant)" }}
+              title="Lead Check asks this consultant's candidates on WhatsApp whether they were contacted. Change it in CRM › WhatsApp › Lead Check › Settings."
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: 12 }}>fact_check</span>
+              {row.leadCheck === "on" ? "Lead Check on" : row.leadCheck === "off" ? "Lead Check off" : "Lead Check: not decided yet"}
+            </div>
+          )}
         </td>
         <td className="px-[16px] py-[10px] text-right whitespace-nowrap">
           {editing ? (
@@ -420,7 +435,15 @@ function RosterRow({ row, regions }: { row: RosterRow; regions: RegionOption[] }
           ) : (
             <span className="inline-flex items-center gap-[4px]">
               <IconBtn icon={row.active ? "toggle_on" : "toggle_off"} onClick={toggleActive} disabled={busy} />
-              <IconBtn icon="edit" onClick={() => setEditing(true)} />
+              <IconBtn
+                icon="edit"
+                onClick={() => {
+                  // Start from the row as it is now: an old draft would undo a
+                  // toggle made since, and switch an inactive consultant back on.
+                  setDraft(row);
+                  setEditing(true);
+                }}
+              />
               <IconBtn icon="delete" onClick={remove} disabled={busy} variant="danger" />
             </span>
           )}
@@ -473,7 +496,10 @@ function IconBtn({
 export function AddBdeButton({
   assignableUsers,
   regions,
+  decidesLeadCheck,
 }: {
+  /** The Marketing Admin answers the Lead Check question here; anyone else's new L2 goes to their pop-up. */
+  decidesLeadCheck: boolean;
   assignableUsers: { id: string; username: string; email: string | null }[];
   regions: RegionOption[];
 }) {
@@ -488,6 +514,7 @@ export function AddBdeButton({
     displayName: "",
     phone: "",
     regionFocus: [] as string[],
+    leadCheck: "" as "" | "on" | "off",
   });
 
   useEffect(() => setMounted(true), []);
@@ -531,6 +558,7 @@ export function AddBdeButton({
         displayName: form.displayName.trim() || undefined,
         phone: form.phone.trim() || null,
         regionFocus: form.regionFocus,
+        leadCheck: form.role === "l2" && form.leadCheck ? form.leadCheck : undefined,
       }),
     });
     setBusy(false);
@@ -541,11 +569,14 @@ export function AddBdeButton({
     }
     setOpen(false);
     setForm({
-      userId: assignableUsers[0]?.id ?? "",
+      // The list still holds the person just added until the refresh lands; left
+      // selected, the next "Add" would overwrite them.
+      userId: assignableUsers.find((u) => u.id !== form.userId)?.id ?? "",
       role: "l1",
       displayName: "",
       phone: "",
       regionFocus: [],
+      leadCheck: "",
     });
     router.refresh();
   }
@@ -575,7 +606,7 @@ export function AddBdeButton({
         createPortal(
           <div
             className="fixed inset-0 z-[1000] grid place-items-center p-[16px]"
-            style={{ backgroundColor: "rgba(0,0,0,0.6)" }}
+            style={{ ...LEAD_PULSE_TOKENS, backgroundColor: "rgba(0,0,0,0.6)" }}
             onClick={() => !busy && setOpen(false)}
           >
             <form
@@ -583,7 +614,7 @@ export function AddBdeButton({
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-[12px] p-[24px] border space-y-[16px]"
               style={{
-                backgroundColor: "var(--lp-surface-container-high)",
+                backgroundColor: "var(--lp-surface-solid)",
                 borderColor: "var(--lp-outline-variant)",
                 color: "var(--lp-on-surface)",
               }}
@@ -626,6 +657,31 @@ export function AddBdeButton({
                   />
                 </Field>
               </div>
+              {form.role === "l2" &&
+                (decidesLeadCheck ? (
+                  <fieldset className="space-y-[6px]">
+                    <legend className="text-[13px] font-semibold mb-[4px]">Turn on Lead Check for this consultant?</legend>
+                    <p className="text-[12px]" style={{ color: "var(--lp-on-surface-variant)" }}>
+                      After each lead is assigned, the candidate gets a WhatsApp message asking whether this consultant contacted them.
+                    </p>
+                    {(["on", "off"] as const).map((d) => (
+                      <label key={d} className="flex items-center gap-[8px] text-[14px] cursor-pointer">
+                        <input
+                          type="radio"
+                          name="leadCheck"
+                          required
+                          checked={form.leadCheck === d}
+                          onChange={() => setForm({ ...form, leadCheck: d })}
+                        />
+                        {d === "on" ? "Yes, turn it on" : "No, keep it off"}
+                      </label>
+                    ))}
+                  </fieldset>
+                ) : (
+                  <p className="text-[13px]" style={{ color: "var(--lp-on-surface-variant)" }}>
+                    Lead Check stays off for this consultant until the Marketing Admin confirms it. They&apos;re asked by pop-up while Lead Check is switched on.
+                  </p>
+                ))}
               <Field label="Phone (used for the {consultant_phone} merge field)">
                 <input
                   value={form.phone}
@@ -702,7 +758,7 @@ export function AddBdeButton({
   );
 }
 
-const inputCls = "w-full h-[40px] px-[12px] rounded-[8px] border text-[14px] outline-none";
+const inputCls = "w-full h-[40px] px-[12px] rounded-[8px] border text-[14px] outline-none bg-white text-[#1b1b1b]";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (

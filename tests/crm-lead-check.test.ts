@@ -9,6 +9,7 @@ import {
   checkinAlert,
   checkinPayload,
   checkinSkipReason,
+  leadCheckOnRosterChange,
   checkinTemplateParams,
   fillThanks,
   firstName,
@@ -108,11 +109,14 @@ describe("checkinSkipReason", () => {
     bdeUserActive: true,
     bdeRosterActive: true,
     bdeRosterRole: "l2",
+    bdeDecision: "on" as const,
+    bdeDecidedAt: null,
   };
 
-  it("asks an ordinary lead of an active L1 or L2 BDE", () => {
+  it("asks an ordinary lead of an active L2 BDE", () => {
     expect(checkinSkipReason(ok, now, 24)).toBeNull();
-    expect(checkinSkipReason({ ...ok, bdeRosterRole: "L1" }, now, 24)).toBeNull();
+    // Due after the consultant was turned on.
+    expect(checkinSkipReason({ ...ok, bdeDecidedAt: ok.assignedAt }, now, 24)).toBeNull();
   });
 
   it.each([
@@ -125,7 +129,11 @@ describe("checkinSkipReason", () => {
     ["study abroad", { isStudyAbroad: true }, /Study Abroad/],
     ["inactive user", { bdeUserActive: false }, /no longer active/],
     ["off the roster", { bdeRosterActive: null }, /no longer active/],
-    ["supervisor", { bdeRosterRole: "supervisor" }, /not an L1\/L2/],
+    ["supervisor", { bdeRosterRole: "supervisor" }, /not an L2/],
+    ["L1 consultant", { bdeRosterRole: "l1" }, /not an L2/],
+    ["still waiting for the Marketing Admin", { bdeDecision: "pending" as const }, /not turned on/],
+    ["turned off for them", { bdeDecision: "off" as const }, /not turned on/],
+    ["due before they were turned on", { bdeDecidedAt: now }, /before Lead Check was turned on/],
     ["three days late", { assignedAt: new Date(now.getTime() - 73 * H) }, /more than 2 days/],
   ] as const)("skips when %s", (_label, patch, reason) => {
     expect(checkinSkipReason({ ...ok, ...patch } as CheckinCandidate, now, 24)).toMatch(reason);
@@ -240,5 +248,28 @@ describe("inbound taps", () => {
     expect(tap.buttonPayload).toBe("x1");
     expect(text.buttonPayload).toBeNull();
     expect(text.contextId).toBeNull();
+  });
+});
+
+describe("leadCheckOnRosterChange", () => {
+  const now = new Date("2026-12-29T08:00:00Z");
+  const base = { previousRole: null, nextRole: "l2", choice: null, byApprover: false, now };
+  const asked = { leadCheck: "pending", leadCheckDecidedAt: null };
+
+  it("asks about anyone who becomes L2, new or promoted", () => {
+    expect(leadCheckOnRosterChange(base)).toEqual(asked);
+    expect(leadCheckOnRosterChange({ ...base, previousRole: "l1" })).toEqual(asked);
+  });
+
+  it("takes the Marketing Admin's choice on the form, and nobody else's", () => {
+    expect(leadCheckOnRosterChange({ ...base, choice: "on", byApprover: true })).toEqual({ leadCheck: "on", leadCheckDecidedAt: now });
+    expect(leadCheckOnRosterChange({ ...base, choice: "off", byApprover: true })).toEqual({ leadCheck: "off", leadCheckDecidedAt: now });
+    expect(leadCheckOnRosterChange({ ...base, choice: "on", byApprover: false })).toEqual(asked);
+  });
+
+  it("leaves the decision alone for an L2 who stays L2, and for L1s and supervisors", () => {
+    expect(leadCheckOnRosterChange({ ...base, previousRole: "l2" })).toEqual({});
+    expect(leadCheckOnRosterChange({ ...base, nextRole: "l1", choice: "on", byApprover: true })).toEqual({});
+    expect(leadCheckOnRosterChange({ ...base, nextRole: "supervisor", previousRole: "l2" })).toEqual({});
   });
 });

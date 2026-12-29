@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
+import { leadCheckOnRosterChange } from "@/lib/crm-lead-check";
 import { getLeadPulseAccess, LEAD_PULSE_ROLE_SLUGS } from "@/lib/lead-pulse-rbac";
 
 const PatchSchema = z.object({
@@ -40,7 +41,14 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   }
 
   const update: Record<string, unknown> = {};
-  if (data.role !== undefined) update.role = data.role;
+  if (data.role !== undefined) {
+    update.role = data.role;
+    // Promoted to L2: the Marketing Admin is asked about Lead Check (pop-up).
+    Object.assign(
+      update,
+      leadCheckOnRosterChange({ previousRole: existing.role, nextRole: data.role, choice: null, byApprover: false, now: new Date() }),
+    );
+  }
   if (data.displayName !== undefined) update.displayName = data.displayName.trim();
   if (data.phone !== undefined) update.phone = data.phone?.trim() || null;
   if (data.regionFocus !== undefined) update.regionFocus = data.regionFocus;

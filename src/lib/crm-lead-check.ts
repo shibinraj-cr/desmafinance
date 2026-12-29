@@ -167,6 +167,35 @@ export function parseLeadCheckConfig(raw: Partial<Record<string, string | null>>
  */
 export const CHECKIN_STALE_AFTER_MS = 48 * 3_600_000;
 
+// ── Which consultants ───────────────────────────────────────────────────────
+
+/** Whether the check runs for one L2 consultant. 'pending' sends nothing. */
+export type LeadCheckDecision = "pending" | "on" | "off";
+
+export function parseLeadCheckDecision(value: string | null | undefined): LeadCheckDecision {
+  return value === "on" || value === "off" ? value : "pending";
+}
+
+/**
+ * What a roster change does to the decision. Becoming L2 always asks afresh;
+ * the Marketing Admin's own choice on the form IS the answer, anyone else's is
+ * not. Every other change (a rename, a pause, a return) leaves it alone.
+ */
+export function leadCheckOnRosterChange(opts: {
+  previousRole: string | null;
+  nextRole: string;
+  choice: "on" | "off" | null;
+  byApprover: boolean;
+  now: Date;
+}): { leadCheck?: LeadCheckDecision; leadCheckDecidedAt?: Date | null } {
+  if (opts.nextRole !== "l2" || opts.previousRole === "l2") return {};
+  if (opts.byApprover && opts.choice) return { leadCheck: opts.choice, leadCheckDecidedAt: opts.now };
+  return { leadCheck: "pending", leadCheckDecidedAt: null };
+}
+
+/** The pop-up comes back this often until every waiting consultant is decided. */
+export const LEAD_CHECK_ASK_EVERY_MINUTES = 15;
+
 export type CheckinCandidate = {
   assignedAt: Date;
   assignmentUserId: string;
@@ -179,6 +208,9 @@ export type CheckinCandidate = {
   bdeUserActive: boolean;
   bdeRosterActive: boolean | null;
   bdeRosterRole: string | null;
+  bdeDecision: LeadCheckDecision;
+  /** When the check was turned on for this consultant; null = since the start. */
+  bdeDecidedAt: Date | null;
 };
 
 /**
@@ -196,9 +228,10 @@ export function checkinSkipReason(c: CheckinCandidate, now: Date, delayHours: nu
   if (c.stageParked) return "The lead is in a parked stage (centralised or re-marketing).";
   if (c.isStudyAbroad) return "Study Abroad leads are not part of this check.";
   if (!c.bdeUserActive || !c.bdeRosterActive) return "The consultant is no longer active.";
-  const role = (c.bdeRosterRole ?? "").toLowerCase();
-  if (role !== "l1" && role !== "l2") return "The lead's owner is not an L1/L2 consultant.";
+  if ((c.bdeRosterRole ?? "").toLowerCase() !== "l2") return "The lead's owner is not an L2 consultant.";
+  if (c.bdeDecision !== "on") return "Lead Check is not turned on for this consultant.";
   const due = checkinDueAt(c.assignedAt, delayHours);
+  if (c.bdeDecidedAt && due < c.bdeDecidedAt) return "It fell due before Lead Check was turned on for this consultant.";
   if (now.getTime() - due.getTime() > CHECKIN_STALE_AFTER_MS) return "Its send time passed more than 2 days ago.";
   return null;
 }

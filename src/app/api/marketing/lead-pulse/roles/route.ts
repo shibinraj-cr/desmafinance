@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
+import { leadCheckOnRosterChange } from "@/lib/crm-lead-check";
+import { isLeadCheckApprover } from "@/lib/crm-lead-check-consultants";
 import { getLeadPulseAccess, LEAD_PULSE_ROLE_SLUGS } from "@/lib/lead-pulse-rbac";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +15,8 @@ const CreateSchema = z.object({
   phone: z.string().max(40).nullable().optional(),
   regionFocus: z.array(z.string()).optional(),
   active: z.boolean().default(true),
+  /** Lead Check for a new L2. Counts only from the Marketing Admin; otherwise the pop-up asks them. */
+  leadCheck: z.enum(["on", "off"]).nullable().optional(),
 });
 
 export async function GET() {
@@ -61,6 +65,14 @@ export async function POST(req: NextRequest) {
 
   const displayName = data.displayName?.trim() || target.username;
   const phone = data.phone?.trim() || null;
+  const previous = await prisma.leadPulseRole.findUnique({ where: { userId: data.userId }, select: { role: true } });
+  const leadCheck = leadCheckOnRosterChange({
+    previousRole: previous?.role ?? null,
+    nextRole: data.role,
+    choice: data.leadCheck ?? null,
+    byApprover: !!data.leadCheck && (await isLeadCheckApprover(actorId, perms)),
+    now: new Date(),
+  });
   const upserted = await prisma.leadPulseRole.upsert({
     where: { userId: data.userId },
     update: {
@@ -69,6 +81,7 @@ export async function POST(req: NextRequest) {
       phone,
       regionFocus: data.regionFocus ?? [],
       active: data.active,
+      ...leadCheck,
     },
     create: {
       userId: data.userId,
@@ -77,6 +90,7 @@ export async function POST(req: NextRequest) {
       phone,
       regionFocus: data.regionFocus ?? [],
       active: data.active,
+      ...leadCheck,
     },
   });
 
@@ -90,6 +104,7 @@ export async function POST(req: NextRequest) {
         role: data.role,
         displayName,
         regionFocus: data.regionFocus ?? [],
+        leadCheck: upserted.leadCheck,
       },
     },
   });

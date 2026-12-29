@@ -5,6 +5,8 @@ const db = vi.hoisted(() => ({
   waMessage: { findMany: vi.fn() },
   user: { findMany: vi.fn() },
   waTemplate: { findMany: vi.fn() },
+  leadPulseRole: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+  leadPulseAuditLog: { create: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 const settings = vi.hoisted(() => ({ values: {} as Record<string, string> }));
@@ -20,6 +22,14 @@ import {
   saveLeadCheckSettings,
   setCheckinHandled,
 } from "@/lib/crm-lead-check-dashboard-data";
+
+import {
+  isLeadCheckApprover,
+  listLeadCheckConsultants,
+  pendingLeadCheckApprovals,
+  setLeadCheckDecision,
+} from "@/lib/crm-lead-check-consultants";
+import type { Permissions } from "@/lib/rbac";
 
 const thanks = { satisfied: "a", need_info: "b", not_contacted: "c" };
 const range = { key: "7d", from: Date.parse("2026-12-03T00:00:00Z"), to: Date.parse("2026-12-09T00:00:00Z") };
@@ -137,5 +147,59 @@ describe("saveLeadCheckSettings", () => {
     await saveLeadCheckSettings({ ...input, delayHours: 36 }, "admin1", new Date("2026-12-09T05:00:00Z"));
     expect(settings.values.lead_check_since).toBe("2026-12-01T00:00:00.000Z");
     expect(settings.values.lead_check_delay_hours).toBe("36");
+  });
+});
+
+describe("per-consultant decision", () => {
+  const now = new Date("2026-12-29T08:00:00Z");
+
+  it("lists every L2, active first, and calls either switched-off flag inactive", async () => {
+    const r = (userId: string, active: boolean, isActive: boolean, leadCheck: string) => ({
+      userId, displayName: userId.toUpperCase(), active, leadCheck, user: { username: userId, isActive },
+    });
+    db.leadPulseRole.findMany.mockResolvedValue([r("a", true, false, "on"), r("b", true, true, "on"), r("c", false, true, "off"), r("d", true, true, "odd")]);
+    expect(await listLeadCheckConsultants()).toEqual([
+      { userId: "b", name: "B", active: true, decision: "on" },
+      { userId: "d", name: "D", active: true, decision: "pending" },
+      { userId: "a", name: "A", active: false, decision: "on" },
+      { userId: "c", name: "C", active: false, decision: "off" },
+    ]);
+    expect(db.leadPulseRole.findMany.mock.calls[0][0].where).toEqual({ role: "l2" });
+  });
+
+  it("asks only about active L2s still waiting", async () => {
+    db.leadPulseRole.findMany.mockResolvedValue([{ userId: "b", displayName: "", user: { username: "bina" } }]);
+    expect(await pendingLeadCheckApprovals()).toEqual([{ userId: "b", name: "bina" }]);
+    expect(db.leadPulseRole.findMany.mock.calls[0][0].where).toEqual({
+      role: "l2", active: true, leadCheck: "pending", user: { isActive: true },
+    });
+  });
+
+  it("asks the Marketing Admin, never a system admin or a BDE", async () => {
+    const perms = (p: Partial<Permissions>) => ({ isAdmin: false, roleName: "X", ...p }) as Permissions;
+    db.leadPulseRole.findUnique.mockResolvedValue(null);
+    expect(await isLeadCheckApprover("u", perms({ roleName: "Marketing Admin" }))).toBe(true);
+    expect(await isLeadCheckApprover("u", perms({ isAdmin: true, roleName: "Admin" }))).toBe(false);
+    db.leadPulseRole.findUnique.mockResolvedValue({ role: "l2", active: true });
+    expect(await isLeadCheckApprover("u", perms({}))).toBe(false);
+  });
+
+  it("records a decision and who made it", async () => {
+    db.leadPulseRole.updateMany.mockResolvedValue({ count: 1 });
+    expect(await setLeadCheckDecision({ userId: "b", decision: "on", actorId: "ma", now })).toBe(true);
+    expect(db.leadPulseRole.updateMany).toHaveBeenCalledWith({
+      where: { userId: "b", role: "l2", leadCheck: { not: "on" } },
+      data: { leadCheck: "on", leadCheckDecidedAt: now },
+    });
+    expect(db.leadPulseAuditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ actorUserId: "ma", eventType: "lead_check_decided", targetId: "b" }),
+    });
+  });
+
+  it("does not let a stale pop-up overturn an answer, or log it", async () => {
+    db.leadPulseRole.updateMany.mockResolvedValue({ count: 0 });
+    expect(await setLeadCheckDecision({ userId: "b", decision: "off", actorId: "ma", onlyIfPending: true, now })).toBe(false);
+    expect(db.leadPulseRole.updateMany.mock.calls[0][0].where.leadCheck).toBe("pending");
+    expect(db.leadPulseAuditLog.create).not.toHaveBeenCalled();
   });
 });
