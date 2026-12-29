@@ -760,6 +760,7 @@ export async function enrollLead(args: EnrollArgs): Promise<{
     });
     await notifyEnrollment({
       userIds: await salesHeadUserIds(),
+      toSalesHeads: true,
       actorUserId: args.actorId,
       leadId: lead.id,
       title: "First payment under the minimum",

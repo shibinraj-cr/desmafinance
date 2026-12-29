@@ -9,6 +9,8 @@ import { prisma } from "./prisma";
 import { getSetting, SHEET_LEADS_ROUTES_KEY } from "./app-settings";
 import { assignLeadTo } from "./crm-assign";
 import { recordLeadActivity } from "./crm-activity";
+import { notifyAutoAssignBlocked } from "./crm-notify";
+import { CONSULTANT_ACTIVE_SELECT, isInactiveConsultant } from "./crm-consultant-active";
 import { logger } from "./logger";
 
 export type SheetRoute = {
@@ -162,6 +164,9 @@ export type RouteOutcome = {
  *
  * Never throws: a failure is logged and counted, and the lead simply stays
  * where it was, which is where it would have been without the rule.
+ *
+ * A rule whose consultant is inactive hands out nothing: the leads it would have
+ * moved count as failed, and the Marketing Admin is told once for the tab.
  */
 export async function applySheetRoute(route: SheetRoute, targets: RouteTarget[], tabLabel: string): Promise<RouteOutcome> {
   const outcome: RouteOutcome = { assigned: 0, takenOver: 0, leftWithOwner: 0, failed: 0 };
@@ -180,6 +185,7 @@ export async function applySheetRoute(route: SheetRoute, targets: RouteTarget[],
   }[];
   let serviceName: string | null = null;
   let studyAbroadRule = false;
+  let consultantInactive = false;
   try {
     leads = await prisma.lead.findMany({
       where: { id: { in: ids } },
@@ -195,6 +201,9 @@ export async function applySheetRoute(route: SheetRoute, targets: RouteTarget[],
       serviceName = svc?.name ?? null;
       studyAbroadRule = !!svc?.isStudyAbroad;
     }
+    consultantInactive = isInactiveConsultant(
+      await prisma.user.findUnique({ where: { id: route.assigneeUserId }, select: CONSULTANT_ACTIVE_SELECT }),
+    );
   } catch (e) {
     logger.warn("sheet_route_lookup_failed", { campaign: tabLabel, message: e instanceof Error ? e.message : String(e) });
     return { ...outcome, failed: ids.length };
@@ -225,6 +234,12 @@ export async function applySheetRoute(route: SheetRoute, targets: RouteTarget[],
           bumpLastActivity: false,
         });
       }
+      // After the service: whoever assigns this lead by hand needs it, or a study
+      // abroad candidate would get the nursing intro.
+      if (consultantInactive) {
+        outcome.failed++;
+        continue;
+      }
       // A Study Abroad rule never sends the nursing intro, even to a lead that
       // keeps an older service of its own.
       await assignLeadTo(lead.id, route.assigneeUserId, null, { via: why, ...(studyAbroadRule ? { studyAbroadRule: true } : {}) });
@@ -239,6 +254,12 @@ export async function applySheetRoute(route: SheetRoute, targets: RouteTarget[],
         message: e instanceof Error ? e.message : String(e),
       });
     }
+  }
+  if (consultantInactive && outcome.failed > 0) {
+    await notifyAutoAssignBlocked({
+      body: `Leads from the tab "${tabLabel}" are not being assigned, because the consultant its rule names is not active. Assign them by hand, and ask an admin to change the rule.`,
+      linkUrl: "/crm/leads?assignee=unassigned",
+    });
   }
   return outcome;
 }

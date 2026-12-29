@@ -8,6 +8,8 @@ import { prisma } from "./prisma";
 import { computeDedupeKey, normalizePhone } from "./crm";
 import { getAssignableBdes, resolveDefaultStatus } from "./crm-leads";
 import { assignLeadTo } from "./crm-assign";
+import { CONSULTANT_ACTIVE_SELECT, isInactiveConsultant } from "./crm-consultant-active";
+import { notifyAutoAssignBlocked } from "./crm-notify";
 import { MISSED_CALL_LABEL, resolveVoxbayAssignee } from "./crm-voxbay-reconcile";
 import { pickThreadLead } from "./wa/thread-lead";
 import { logger } from "./logger";
@@ -214,7 +216,8 @@ const ASSIGNMENT_TYPES = ["ASSIGNED", "REASSIGNED", "UNASSIGNED"];
  * Only while the lead has never been assigned: a lead that came from a missed
  * call goes to whoever answers that number next, but once anyone has assigned
  * or unassigned it, the call never overrides them. Only an active L1/L2 BDE
- * qualifies; for anyone else the lead waits for the marketing manager. Checked
+ * qualifies; for anyone else the lead waits for the marketing manager, who is
+ * told when the person who answered is an inactive consultant. Checked
  * against the lead rather than "did this request create it", so a Voxbay retry
  * after a failed write still assigns.
  *
@@ -222,13 +225,24 @@ const ASSIGNMENT_TYPES = ["ASSIGNED", "REASSIGNED", "UNASSIGNED"];
  */
 export async function assignVoxbayLead(leadId: string, agentUserId: string): Promise<boolean> {
   try {
-    const lead = await prisma.lead.findUnique({ where: { id: leadId }, select: { assignedToId: true, externalKey: true } });
+    const lead = await prisma.lead.findUnique({ where: { id: leadId }, select: { assignedToId: true, externalKey: true, candidateName: true } });
     if (!lead || lead.assignedToId || !lead.externalKey?.startsWith("voxbay:")) return false;
     const [everAssigned, roster] = await Promise.all([
       prisma.leadActivity.count({ where: { leadId, type: { in: ASSIGNMENT_TYPES } } }),
       getAssignableBdes(),
     ]);
-    if (everAssigned || !roster.some((r) => r.userId === agentUserId)) return false;
+    if (everAssigned) return false;
+    // Asked separately from the roster, which still lists someone whose login is off.
+    const agent = await prisma.user.findUnique({ where: { id: agentUserId }, select: CONSULTANT_ACTIVE_SELECT });
+    if (isInactiveConsultant(agent)) {
+      await notifyAutoAssignBlocked({
+        body: `${lead.candidateName} called and was answered by a consultant who is not active, so the lead has no owner. Assign a consultant.`,
+        linkUrl: `/crm/leads/${leadId}`,
+        leadId,
+      });
+      return false;
+    }
+    if (!roster.some((r) => r.userId === agentUserId)) return false;
     await assignLeadTo(leadId, agentUserId, agentUserId);
     return true;
   } catch (e) {

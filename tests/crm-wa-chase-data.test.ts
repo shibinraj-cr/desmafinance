@@ -40,7 +40,14 @@ vi.mock("@/lib/wa/cloud-provider", () => ({
   getCloudConfig: vi.fn(async () => cloud.value),
   renderTemplatePreview: (body: string | null, p: Record<string, string>) => (body ?? "").replace(/\{\{1\}\}/g, p["1"] ?? ""),
 }));
-vi.mock("@/lib/crm-notify", () => ({ marketingAdminUserIds: vi.fn(async () => ["admin1"]) }));
+const inactiveOwners = vi.hoisted(() => new Set<string>());
+vi.mock("@/lib/crm-notify", () => ({
+  marketingAdminUserIds: vi.fn(async () => ["admin1"]),
+  // The real one is tested in crm-consultant-active.test.ts.
+  bellRecipients: vi.fn(async (id: string) =>
+    inactiveOwners.has(id) ? { userIds: ["admin1"], note: " The consultant is not active." } : { userIds: [id], note: "" },
+  ),
+}));
 /**
  * The per-field JSON merges run as SQL (checked against a real Postgres
  * separately); here they are recorded, and mirrored onto `store.chase` so a
@@ -214,6 +221,7 @@ beforeEach(() => {
   provider.key = "cloud";
   cloud.value = { phoneNumberId: "PNID_MAIN" };
   readings.byText.clear();
+  inactiveOwners.clear();
   sweepRows.stuck = [];
   sweepRows.answers = [];
   sweepRows.due = [];
@@ -694,6 +702,19 @@ describe("runDetailsChaseSweep", () => {
     await runDetailsChaseSweep(now);
     expect(sentTexts()[0]).toMatch(/counsellor will get back to you on this personally/);
     expect(notifications()).toEqual([expect.objectContaining({ userId: "bde1", kind: "wa_details_question" })]);
+  });
+
+  it("tells the Marketing Admin instead when the owner is inactive", async () => {
+    inactiveOwners.add("bde1");
+    sweepRows.answers = [answerRow()];
+    inbox("What is the fee for Germany?");
+    readings.byText.set("What is the fee for Germany?", { questionOnly: true });
+    sweepRows.due = [dueRow({ sentCount: 3 })];
+    await runDetailsChaseSweep(now);
+    expect(notifications()).toEqual([
+      expect.objectContaining({ userId: "admin1", kind: "wa_details_question", body: expect.stringContaining("not active") }),
+      expect.objectContaining({ userId: "admin1", kind: "wa_details_no_reply", body: expect.stringContaining("not active") }),
+    ]);
   });
 
   it("holds a voice note the same way", async () => {

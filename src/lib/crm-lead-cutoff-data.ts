@@ -25,6 +25,7 @@ import { linkArrivedLeads, markOverdueHandovers, type SavedHandover } from "./cr
 import { generateDayReports } from "./crm-lead-report-data";
 import { HANDOVER_REJECT_REASONS, handoverChannel } from "./crm-handover";
 import { marketingAdminUserIds } from "./crm-notify";
+import { ACTIVE_CONSULTANT_WHERE } from "./crm-consultant-active";
 import {
   HANDOVER_ASSIGNED_KIND,
   HANDOVER_DUPLICATE_KIND,
@@ -140,7 +141,12 @@ export async function sendCutoffReminders(today: string, cutoff: Date): Promise<
     w.handovers = h._count._all;
     work.set(h.assignedBdeId, w);
   }
-  const active = await activeOnly([...work.keys()]);
+  // Also leaves out anyone switched off on the roster, which activeOnly doesn't ask.
+  const people = await prisma.user.findMany({
+    where: { id: { in: [...work.keys()] }, ...ACTIVE_CONSULTANT_WHERE },
+    select: { id: true },
+  });
+  const active = people.map((u) => u.id);
   const done = await alreadyNotified(REMINDER_KIND, active, fromUtc);
   const to = active.filter((id) => !done.has(id));
   if (to.length === 0) return 0;

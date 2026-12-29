@@ -34,6 +34,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { normalizePhone } from "./crm";
+import { CONSULTANT_ACTIVE_SELECT, isInactiveConsultant } from "./crm-consultant-active";
 import {
   getSetting,
   WABIS_WEBHOOK_ENABLED_KEY,
@@ -288,6 +289,23 @@ async function consultantSkipReason(userId: string): Promise<string | null> {
     assigneeIntroEnabled: role.sendAssignIntro,
     agentDisplayName: role.displayName,
   });
+}
+
+/** In the dedupe key of an intro given up as stale, freeing the original key. */
+const STALE_KEY_MARK = ":stale:";
+
+/**
+ * Why an intro naming this consultant must not go out any more, or null when it
+ * may: it would hand the candidate a contact who has left or lost the lead.
+ */
+async function staleIntroReason(leadId: string | null, assigneeUserId: string): Promise<string | null> {
+  const [consultant, lead] = await Promise.all([
+    prisma.user.findUnique({ where: { id: assigneeUserId }, select: CONSULTANT_ACTIVE_SELECT }),
+    leadId ? prisma.lead.findUnique({ where: { id: leadId }, select: { assignedToId: true } }) : null,
+  ]);
+  if (isInactiveConsultant(consultant)) return "the consultant is not active";
+  if (leadId && lead?.assignedToId !== assigneeUserId) return "the lead no longer belongs to this consultant";
+  return null;
 }
 
 /**
@@ -867,8 +885,38 @@ export async function attemptDelivery(deliveryId: string): Promise<boolean> {
     }
   }
 
-  // So is the consultant: by the time a retry (or a re-send by hand) goes out they
-  // may have left, or the intro may have been turned off for them.
+  // So is the consultant the intro names: by the time a retry fires they may have
+  // left, or the lead may have moved. The dedupe key is released with it, so
+  // assigning the lead to them again later still introduces them.
+  if (CONSULTANT_ROUTED_EVENTS.has(row.event) && row.assigneeUserId) {
+    const stale = await staleIntroReason(row.leadId, row.assigneeUserId);
+    if (stale) {
+      await prisma.crmWebhookDelivery.update({
+        where: { id: row.id },
+        data: {
+          status: "failed",
+          nextAttemptAt: null,
+          dedupeKey: `${row.dedupeKey}${STALE_KEY_MARK}${row.id}`,
+          responseBody: `Not sent — ${stale}.`,
+        },
+      });
+      return false;
+    }
+  }
+
+  // A queued re-marketing touch names its consultant too.
+  if (row.event === REMARKETING_TOUCH_EVENT && row.assigneeUserId) {
+    const consultant = await prisma.user.findUnique({ where: { id: row.assigneeUserId }, select: CONSULTANT_ACTIVE_SELECT });
+    if (isInactiveConsultant(consultant)) {
+      await prisma.crmWebhookDelivery.update({
+        where: { id: row.id },
+        data: { status: "failed", nextAttemptAt: null, responseBody: "Not sent — the consultant is not active." },
+      });
+      return false;
+    }
+  }
+
+  // And the intro may have been turned off for them since, or they moved to L1.
   if (row.event === LEAD_ASSIGNED_EVENT && row.assigneeUserId) {
     const reason = await consultantSkipReason(row.assigneeUserId);
     if (reason) {
@@ -1285,6 +1333,10 @@ export async function enqueueStudyAbroadWebhook(opts: {
       return { ok: false, state: "disabled", message: "The WhatsApp automation is switched off in CRM settings." };
     }
 
+    // Asked here too, so the button says why instead of "queued".
+    const stale = await staleIntroReason(opts.leadId, opts.assigneeUserId);
+    if (stale) return { ok: false, state: "error", message: `Not sent — ${stale}.` };
+
     const dedupeKey = `${STUDY_ABROAD_EVENT}:${opts.leadId}:${opts.assigneeUserId}`;
     const existing = await prisma.crmWebhookDelivery.findUnique({
       where: { dedupeKey },
@@ -1507,6 +1559,10 @@ export async function requeueDelivery(
 
   const row = await prisma.crmWebhookDelivery.findUnique({ where: { id } });
   if (!row) return refuse("That delivery no longer exists.");
+  // Given up for good by attemptDelivery: a later assignment queues its own intro.
+  if (row.dedupeKey.includes(STALE_KEY_MARK)) {
+    return refuse("This intro was stopped because its consultant was not active or no longer had the lead. Unassign the lead, then assign it again to send a new one.");
+  }
   const payload = row.payload as Record<string, unknown> | null;
   if (!payload || typeof payload !== "object" || !payload.phone) {
     return refuse("This lead had no usable phone number — fix the number on the lead and reassign it.");

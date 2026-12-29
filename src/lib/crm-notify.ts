@@ -1,6 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import { leadOwnersForPhone } from "@/lib/wa/identity";
+import { ACTIVE_CONSULTANT_WHERE, CONSULTANT_ACTIVE_SELECT, isInactiveConsultant } from "@/lib/crm-consultant-active";
 import { MARKETING_ADMIN_ROLE_NAME } from "@/lib/crm-uncontacted-alarm";
+import { istDayStart } from "@/lib/dates";
+import { todayIst } from "@/lib/lead-pulse-dates";
 
 /**
  * Best-effort: write an in-app notification when a lead is assigned or
@@ -11,8 +14,10 @@ import { MARKETING_ADMIN_ROLE_NAME } from "@/lib/crm-uncontacted-alarm";
  * No-ops when:
  *  - the actor is assigning to themselves (a BDE creating their own lead already
  *    knows — pinging them is just noise),
- *  - the assignee has no LeadPulseRole, is inactive, or has turned off
- *    `notifyOnAssign` (their per-user notification setting).
+ *  - the assignee has no LeadPulseRole, or has turned off `notifyOnAssign`
+ *    (their per-user notification setting).
+ *
+ * An inactive assignee won't read it, so the Marketing Admin is told instead.
  */
 export async function notifyLeadAssigned(opts: {
   assigneeUserId: string;
@@ -27,11 +32,28 @@ export async function notifyLeadAssigned(opts: {
 
     const role = await prisma.leadPulseRole.findUnique({
       where: { userId: opts.assigneeUserId },
-      select: { active: true, notifyOnAssign: true },
+      select: { active: true, notifyOnAssign: true, user: { select: { isActive: true } } },
     });
-    if (!role || !role.active || !role.notifyOnAssign) return;
+    if (!role) return;
 
     const name = opts.candidateName?.trim() || "A lead";
+    if (!role.active || !role.user.isActive) {
+      const admins = (await marketingAdminUserIds()).filter((id) => id !== opts.actorUserId);
+      if (admins.length === 0) return;
+      await prisma.crmNotification.createMany({
+        data: admins.map((userId) => ({
+          userId,
+          kind: "lead_assigned",
+          title: "Lead assigned to an inactive consultant",
+          body: `${name} is assigned to a consultant who is not active. Assign another one.`,
+          linkUrl: `/crm/leads/${opts.leadId}`,
+          leadId: opts.leadId,
+        })),
+      });
+      return;
+    }
+    if (!role.notifyOnAssign) return;
+
     await prisma.crmNotification.create({
       data: {
         userId: opts.assigneeUserId,
@@ -64,9 +86,63 @@ export async function marketingAdminUserIds(): Promise<string[]> {
   return users.map((u) => u.id);
 }
 
+/**
+ * Who should hear about something that happened on this owner's lead: the owner,
+ * or the Marketing Admin when the owner is an inactive consultant and nobody
+ * would read it. `note` is then the sentence to add to the text, else empty.
+ * Never throws: if the check fails, the owner is told as usual.
+ */
+export async function bellRecipients(ownerId: string): Promise<{ userIds: string[]; note: string }> {
+  const owner = await prisma.user
+    .findUnique({ where: { id: ownerId }, select: CONSULTANT_ACTIVE_SELECT })
+    .catch(() => null);
+  if (!isInactiveConsultant(owner)) return { userIds: [ownerId], note: "" };
+  return {
+    userIds: await marketingAdminUserIds().catch(() => []),
+    note: " The lead's consultant is not active — assign another one.",
+  };
+}
+
+/**
+ * Best-effort: tell the Marketing Admin that an automatic assignment was refused
+ * because the consultant is not active, so the lead is waiting for a person.
+ * An admin who has the same text unread, or already had it today, isn't told
+ * again: one sheet import arrives as many batches, and Voxbay redelivers calls.
+ */
+export async function notifyAutoAssignBlocked(opts: { body: string; linkUrl: string; leadId?: string }): Promise<void> {
+  try {
+    const kind = "auto_assign_blocked";
+    const admins = await marketingAdminUserIds();
+    const earlier = await prisma.crmNotification.findMany({
+      where: {
+        userId: { in: admins },
+        kind,
+        body: opts.body,
+        OR: [{ readAt: null }, { createdAt: { gte: istDayStart(todayIst()) } }],
+      },
+      select: { userId: true },
+    });
+    const told = new Set(earlier.map((n) => n.userId));
+    const to = admins.filter((id) => !told.has(id));
+    if (to.length === 0) return;
+    await prisma.crmNotification.createMany({
+      data: to.map((userId) => ({
+        userId,
+        kind,
+        title: "Not assigned — the consultant is not active",
+        body: opts.body,
+        linkUrl: opts.linkUrl,
+        leadId: opts.leadId ?? null,
+      })),
+    });
+  } catch (e) {
+    console.error("[crm-notify] failed to write blocked auto-assignment notification:", e);
+  }
+}
+
 /** The bell text for a re-inquiry, worded for the lead's owner or for the Marketing Admin. */
 export function buildReInquiryNotification(
-  p: { candidateName: string; source?: string | null; campaign?: string | null; revived: boolean; owned: boolean },
+  p: { candidateName: string; source?: string | null; campaign?: string | null; revived: boolean; owned: boolean; ownerInactive?: boolean },
   forOwner: boolean,
 ): { title: string; body: string } {
   const name = p.candidateName.trim() || "A lead";
@@ -74,6 +150,7 @@ export function buildReInquiryNotification(
   const parts = [`${name} enquired again${via}.`];
   if (p.revived) parts.push("Re-opened to Re-marketing.");
   if (!p.owned) parts.push("Nobody owns this lead — assign a consultant.");
+  else if (p.ownerInactive) parts.push("Its consultant is not active — assign another one.");
   return { title: forOwner ? "Your lead enquired again" : "Re-inquiry", body: parts.join(" ") };
 }
 
@@ -82,7 +159,7 @@ export function buildReInquiryNotification(
  * webhook, import, manual entry, Instagram, a Voxbay call…), to the lead's
  * owner and the Marketing Admin. Never throws. The person who triggered it (an
  * importing user re-entering a lead) isn't told about their own action, and an
- * inactive owner is skipped.
+ * inactive owner is skipped, with the Marketing Admin told to assign another.
  */
 export async function notifyReInquiry(opts: {
   leadId: string;
@@ -99,14 +176,14 @@ export async function notifyReInquiry(opts: {
     const [admins, owner] = await Promise.all([
       opts.marketingAdminIds ?? marketingAdminUserIds(),
       opts.ownerId
-        ? prisma.user.findFirst({ where: { id: opts.ownerId, isActive: true }, select: { id: true } })
+        ? prisma.user.findFirst({ where: { id: opts.ownerId, ...ACTIVE_CONSULTANT_WHERE }, select: { id: true } })
         : Promise.resolve(null),
     ]);
     const recipients = new Set([...(owner ? [owner.id] : []), ...admins]);
     if (opts.actorId) recipients.delete(opts.actorId);
     if (recipients.size === 0) return;
 
-    const text = { ...opts, owned: !!opts.ownerId };
+    const text = { ...opts, owned: !!opts.ownerId, ownerInactive: !!opts.ownerId && !owner };
     await prisma.crmNotification.createMany({
       data: [...recipients].map((userId) => ({
         userId,
@@ -133,7 +210,8 @@ export async function notifyReInquiry(opts: {
  *
  * "Nobody owns them" reads the whole identity group, like reply rights do: a
  * duplicate row with no owner does not make a candidate whose live lead belongs
- * to a BDE look unowned.
+ * to a BDE look unowned. An inactive consultant won't answer, so a number only
+ * they own counts as unowned.
  *
  * Recipients are the Marketing Admin population the uncontacted-lead alarm
  * uses: the Marketing Admin role, or any active Lead Pulse supervisor.
@@ -145,7 +223,10 @@ export async function notifyUnownedBroadcastReply(opts: {
 }): Promise<void> {
   try {
     const owners = await leadOwnersForPhone(opts.phoneE164);
-    if (owners.length > 0) return;
+    if (owners.length > 0) {
+      const active = await prisma.user.count({ where: { id: { in: owners }, ...ACTIVE_CONSULTANT_WHERE } });
+      if (active > 0) return;
+    }
 
     const recipients = await marketingAdminUserIds();
     if (recipients.length === 0) return;
@@ -159,8 +240,8 @@ export async function notifyUnownedBroadcastReply(opts: {
       data: recipients.map((userId) => ({
         userId,
         kind: "broadcast_reply",
-        title: "Broadcast reply with no owner",
-        body: `${name} replied to "${opts.campaignName}" and has no owner. Assign them so someone answers.`,
+        title: owners.length ? "Broadcast reply with no active consultant" : "Broadcast reply with no owner",
+        body: `${name} replied to "${opts.campaignName}" and has no ${owners.length ? "active consultant" : "owner"}. Assign them so someone answers.`,
         linkUrl: `/crm/inbox?conversation=${opts.conversationId}`,
         leadId: conversation?.leadId ?? null,
       })),
@@ -198,10 +279,14 @@ export async function salesHeadUserIds(): Promise<string[]> {
 /**
  * Best-effort: tell people about an enrollment's progress (Finance sent it
  * back, corrected it, verified it, found no money; a first payment needs the
- * sales head). Never throws, and never pings the person who acted.
+ * sales head). Never throws, and never pings the person who acted. An inactive
+ * consultant won't act on it, so the Marketing Admin is told too, and instead of
+ * them if they can't sign in.
  */
 export async function notifyEnrollment(opts: {
   userIds: Array<string | null | undefined>;
+  /** `userIds` come from salesHeadUserIds: only they can decide, so nobody stands in. */
+  toSalesHeads?: boolean;
   actorUserId?: string | null;
   leadId: string;
   title: string;
@@ -210,8 +295,19 @@ export async function notifyEnrollment(opts: {
   try {
     const to = Array.from(new Set(opts.userIds.filter((u): u is string => !!u && u !== opts.actorUserId)));
     if (!to.length) return;
+    const recipients = new Set(to);
+    if (!opts.toSalesHeads) {
+      const people = await prisma.user
+        .findMany({ where: { id: { in: to } }, select: { id: true, ...CONSULTANT_ACTIVE_SELECT } })
+        .catch(() => []);
+      const inactive = people.filter((u) => isInactiveConsultant(u));
+      for (const u of inactive) if (!u.isActive) recipients.delete(u.id);
+      const admins = inactive.length ? await marketingAdminUserIds().catch(() => []) : [];
+      for (const id of admins) if (id !== opts.actorUserId) recipients.add(id);
+    }
+    if (!recipients.size) return;
     await prisma.crmNotification.createMany({
-      data: to.map((userId) => ({
+      data: [...recipients].map((userId) => ({
         userId,
         kind: "enrollment",
         title: opts.title,

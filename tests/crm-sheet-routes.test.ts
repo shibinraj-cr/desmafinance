@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   lead: { findMany: vi.fn(), update: vi.fn() },
   service: { findUnique: vi.fn() },
+  user: { findUnique: vi.fn() },
 }));
 const assignLeadTo = vi.hoisted(() => vi.fn());
 const recordLeadActivity = vi.hoisted(() => vi.fn());
@@ -18,6 +19,8 @@ const recordLeadActivity = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 vi.mock("@/lib/crm-assign", () => ({ assignLeadTo }));
 vi.mock("@/lib/crm-activity", () => ({ recordLeadActivity }));
+const notifyAutoAssignBlocked = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/crm-notify", () => ({ notifyAutoAssignBlocked }));
 
 import { campaignKey, parseSheetRoutes, findSheetRoute, applySheetRoute, decideRoute, isActiveBde, type SheetRoute } from "@/lib/crm-sheet-routes";
 
@@ -128,6 +131,7 @@ describe("applySheetRoute", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     db.service.findUnique.mockResolvedValue({ name: "Study Abroad", isStudyAbroad: true });
+    db.user.findUnique.mockResolvedValue(ACTIVE);
     db.lead.update.mockResolvedValue({});
     assignLeadTo.mockResolvedValue({});
     recordLeadActivity.mockResolvedValue(undefined);
@@ -219,6 +223,31 @@ describe("applySheetRoute", () => {
     assignLeadTo.mockRejectedValueOnce(new Error("same_owner_revival"));
     const out = await applySheetRoute(ROUTE, [t("a"), t("b")], TAB);
     expect(out).toEqual({ assigned: 1, takenOver: 0, leftWithOwner: 0, failed: 1 });
+    // Not the consultant's doing, so nobody is told the rule is broken.
+    expect(notifyAutoAssignBlocked).not.toHaveBeenCalled();
+  });
+
+  it("assigns nothing and tells the Marketing Admin once when the rule's consultant is inactive", async () => {
+    const worked = { id: "kept", assignedToId: "bde2", assignedTo: ACTIVE, serviceId: null };
+    for (const gone of [LEFT, { isActive: true, leadPulseRole: { active: false } }]) {
+      notifyAutoAssignBlocked.mockClear();
+      db.user.findUnique.mockResolvedValue(gone);
+      db.lead.findMany.mockResolvedValue([unowned("a"), unowned("b"), worked]);
+      const out = await applySheetRoute(ROUTE, [t("a"), t("b"), t("kept")], TAB);
+      expect(out).toEqual({ assigned: 0, takenOver: 0, leftWithOwner: 1, failed: 2 });
+      expect(notifyAutoAssignBlocked).toHaveBeenCalledTimes(1);
+      expect(notifyAutoAssignBlocked.mock.calls[0][0].body).toContain(TAB);
+      expect(notifyAutoAssignBlocked.mock.calls[0][0].body).toContain("ask an admin to change the rule");
+    }
+    expect(assignLeadTo).not.toHaveBeenCalled();
+    // The tab's service is still filled, so a study abroad lead assigned by hand isn't sent the nursing intro.
+    expect(db.lead.update).toHaveBeenCalledWith({ where: { id: "a" }, data: { serviceId: "svc-sa" } });
+    expect(db.lead.update).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: "kept" } }));
+    // Nothing was waiting for the rule, so nothing is broken yet.
+    notifyAutoAssignBlocked.mockClear();
+    db.lead.findMany.mockResolvedValue([worked]);
+    await applySheetRoute(ROUTE, [t("kept")], TAB);
+    expect(notifyAutoAssignBlocked).not.toHaveBeenCalled();
   });
 
   it("reports every lead as failed, without throwing, when the lookup itself fails", async () => {

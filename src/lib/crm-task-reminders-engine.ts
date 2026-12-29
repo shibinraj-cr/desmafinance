@@ -29,6 +29,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { logger } from "./logger";
 import { recordLeadActivity } from "./crm-activity";
+import { ACTIVE_CONSULTANT_WHERE, CONSULTANT_ACTIVE_SELECT, isInactiveConsultant } from "./crm-consultant-active";
 import { buildLeadMergeVars, fillTemplate, qualificationText } from "./crm";
 import { getEmailConfig, sendEmail, getDailyQuota, smtpErrorInfo } from "./mailer";
 import { findOrCreateConversationForLead } from "./wa/mirror";
@@ -134,6 +135,7 @@ const TASK_WITH_LEAD = {
   status: true,
   leadId: true,
   assignedToId: true,
+  assignedTo: { select: CONSULTANT_ACTIVE_SELECT },
   lead: {
     select: {
       id: true,
@@ -151,7 +153,8 @@ const TASK_WITH_LEAD = {
       assignedTo: {
         select: {
           username: true,
-          leadPulseRole: { select: { displayName: true, phone: true } },
+          isActive: true,
+          leadPulseRole: { select: { displayName: true, phone: true, active: true } },
         },
       },
     },
@@ -614,8 +617,26 @@ export async function drainTaskReminders(now: Date = new Date()): Promise<DrainS
   }
 
   const deadline = Date.now() + DRAIN_TIME_BUDGET_MS;
+  // A reminder whose consultant is inactive is held: it stays pending and goes
+  // out if the task or lead moves to an active one in time. Left out of the read
+  // rather than skipped in the loop, or up to three days of held rows would sit at
+  // the head of an oldest-first batch and block everyone else's. Rows past the
+  // stale limit still come in, so evaluate() closes held ones too. A task with no
+  // assignee is held the same way: arming needs one, so it was released since,
+  // and follows the lead to its next consultant.
+  const dueWhere = {
+    status: "pending",
+    fireAt: { lte: now },
+    OR: [
+      { fireAt: { lt: new Date(now.getTime() - STALE_AFTER_MS) } },
+      {
+        task: { assignedTo: ACTIVE_CONSULTANT_WHERE },
+        lead: { OR: [{ assignedToId: null }, { assignedTo: ACTIVE_CONSULTANT_WHERE }] },
+      },
+    ],
+  } satisfies Prisma.CrmTaskReminderWhereInput;
   const due = await prisma.crmTaskReminder.findMany({
-    where: { status: "pending", fireAt: { lte: now } },
+    where: dueWhere,
     orderBy: { fireAt: "asc" },
     take: BATCH_SIZE,
     select: {
@@ -629,19 +650,21 @@ export async function drainTaskReminders(now: Date = new Date()): Promise<DrainS
       subject: true,
       body: true,
       attempts: true,
+      updatedAt: true,
     },
   });
 
   summary.remaining = Math.max(
     0,
-    (await prisma.crmTaskReminder.count({ where: { status: "pending", fireAt: { lte: now } } })) - due.length,
+    (await prisma.crmTaskReminder.count({ where: dueWhere })) - due.length,
   );
 
   // One config read, not one per row.
   const emailCfg = due.some((r) => r.channel === "email") ? await getEmailConfig() : null;
   let emailBudget = emailCfg ? (await getDailyQuota(emailCfg)).remaining : 0;
 
-  for (const reminder of due) {
+  for (const row of due) {
+    let reminder: DueReminder = row;
     if (Date.now() > deadline) {
       summary.stoppedEarly = true;
       break;
@@ -649,6 +672,7 @@ export async function drainTaskReminders(now: Date = new Date()): Promise<DrainS
     summary.considered++;
 
     const verdict = await evaluate(reminder, now, config);
+    if (verdict.kind === "hold") continue;
     if (verdict.kind === "cancel") {
       await prisma.crmTaskReminder.update({
         where: { id: reminder.id },
@@ -675,6 +699,8 @@ export async function drainTaskReminders(now: Date = new Date()): Promise<DrainS
       continue;
     }
 
+    reminder = { ...reminder, ...verdict.content };
+
     // CLAIM BEFORE SENDING, conditionally on the row still being pending. The
     // cron is not the only caller — `?key=` triggers a run by hand — so two
     // drains can overlap, and without an atomic claim both would read the same
@@ -682,7 +708,7 @@ export async function drainTaskReminders(now: Date = new Date()): Promise<DrainS
     // means somebody else got there first.
     const claim = await prisma.crmTaskReminder.updateMany({
       where: { id: reminder.id, status: "pending" },
-      data: { status: "sending", attempts: { increment: 1 } },
+      data: { status: "sending", attempts: { increment: 1 }, ...verdict.content },
     });
     if (claim.count === 0) continue;
 
@@ -736,16 +762,25 @@ type DueReminder = {
   taskId: string;
   fireAt: Date;
   templateName: string | null;
-  templateParams: Prisma.JsonValue;
+  templateParams: Prisma.JsonValue | Prisma.InputJsonValue;
   subject: string | null;
   body: string | null;
   attempts: number;
+  updatedAt: Date;
 };
 
 type Verdict =
   | { kind: "cancel" }
+  /** Not now, but not never: the row stays pending. */
+  | { kind: "hold" }
   | { kind: "skip"; reason: ReminderSkipReason }
-  | { kind: "send"; task: TaskWithLead };
+  /** `content` replaces the frozen text when the lead has changed hands since. */
+  | { kind: "send"; task: TaskWithLead; content?: ReminderContent };
+
+type ReminderContent = { templateName?: string; templateParams?: Prisma.InputJsonValue; subject?: string; body: string };
+
+/** Written by every change of a lead's owner (assignLeadTo, releaseLeads). */
+const ASSIGNMENT_TYPES = ["ASSIGNED", "REASSIGNED", "UNASSIGNED"];
 
 /**
  * The last-moment re-check. Everything that could have changed between arming
@@ -761,6 +796,10 @@ async function evaluate(reminder: DueReminder, now: Date, config: TaskReminderCo
   // A drain that has been down for days should not message people about last
   // week's tasks.
   if (now.getTime() - reminder.fireAt.getTime() > STALE_AFTER_MS) return { kind: "cancel" };
+
+  // The drain's query already leaves these out; this catches someone switched off
+  // while the batch was running. Before the allow-list check, which is permanent.
+  if (!task.assignedToId || isInactiveConsultant(task.assignedTo) || isInactiveConsultant(task.lead.assignedTo)) return { kind: "hold" };
 
   // Re-checked here and not merely trusted from arm time: a task can be
   // reassigned after it is armed, and an admin can withdraw a consultant from
@@ -805,7 +844,23 @@ async function evaluate(reminder: DueReminder, now: Date, config: TaskReminderCo
     return { kind: "skip", reason: "cooldown" };
   }
 
-  return { kind: "send", task };
+  // The text was frozen when armed and may name whoever had the lead then. If the
+  // lead has changed hands since, write it again exactly as re-arming would.
+  const moved = await prisma.leadActivity.findFirst({
+    where: { leadId: reminder.leadId, type: { in: ASSIGNMENT_TYPES }, occurredAt: { gt: reminder.updatedAt } },
+    select: { id: true },
+  });
+  if (!moved) return { kind: "send", task };
+  // Released and not handed on yet: there is nobody to name.
+  if (!task.lead.assignedToId) return { kind: "hold" };
+  const templates = resolveTemplates(config, task.subject);
+  const vars = mergeVarsFor(task);
+  const content =
+    reminder.channel === "whatsapp"
+      ? templates.waTemplate && (await renderWaContent(prisma, templates.waTemplate, templates.waVariables, vars))
+      : templates.emailTemplateId && (await renderEmailContent(prisma, templates.emailTemplateId, vars));
+  if (!content) return { kind: "skip", reason: "not_configured" };
+  return { kind: "send", task, content };
 }
 
 type SendOutcome = {
