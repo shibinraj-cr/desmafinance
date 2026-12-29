@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { MetaRotationCard } from "./meta-rotation";
 
 type Source = {
   key: string;
@@ -473,6 +474,9 @@ export function IntegrationsCard() {
             </p>
             {routeError && <p className="text-label-sm text-error">{routeError}</p>}
           </div>
+
+          {/* Round-robin for Meta leads: below the tab rules, which win over it */}
+          <MetaRotationCard refreshKey={data.routes.map((r) => `${r.source}|${r.campaign}`).join("\n")} />
 
           {/* Apps Script */}
           <div>

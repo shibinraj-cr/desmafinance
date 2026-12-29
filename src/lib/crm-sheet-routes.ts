@@ -77,6 +77,25 @@ export async function getSheetRoutes(): Promise<SheetRoute[]> {
 }
 
 /**
+ * The stored rules, or null when they could not be READ (a DB blip) — as
+ * opposed to `[]`, which means "there are no rules".
+ *
+ * `getSheetRoutes` folds the two together, which is right for the rules
+ * themselves: an unreadable rule set just leaves the batch unassigned, as it
+ * was before rules existed. The round-robin needs the difference, because it
+ * hands out every Meta tab WITHOUT a rule — and if it cannot tell which tabs
+ * have one, it would give a specialist tab's leads to the general consultants.
+ * So on null the round-robin sits that batch out (crm-sheet-ingest.ts).
+ */
+export async function getSheetRoutesOrNull(): Promise<SheetRoute[] | null> {
+  try {
+    return parseSheetRoutes(await getSetting(SHEET_LEADS_ROUTES_KEY));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Stages a routed tab's re-enquiry takes a lead out of even when an active
  * consultant owns it: the business wants candidates resting in these stages
  * handed to the tab's consultant when they come back through that tab. Read

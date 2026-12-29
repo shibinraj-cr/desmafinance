@@ -38,6 +38,10 @@
       "schedule": "*/5 * * * *"
     },
     {
+      "path": "/api/cron/meta-rotation",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/wa-media-archive",
       "schedule": "45 1 * * *"
     },

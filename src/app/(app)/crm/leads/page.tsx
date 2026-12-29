@@ -18,6 +18,7 @@ import { isEmailConfigured } from "@/lib/mailer";
 import { listMessageTemplates } from "@/lib/crm-message-templates";
 import { handoverPrefill } from "@/lib/crm-handover-data";
 import { LeadsToolbar, LeadsTable } from "./client";
+import { RotationStrip } from "./rotation-strip";
 
 export const dynamic = "force-dynamic";
 
@@ -163,6 +164,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: SP }) 
         }
       />
       <div className="p-margin space-y-lg">
+        {access.canAssign && <RotationStrip />}
         <LeadsTable
           leads={rows.map(serializeLead)}
           total={total}

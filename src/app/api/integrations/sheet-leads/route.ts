@@ -9,6 +9,11 @@ import { recordSheetContact, recordSheetRejection } from "@/lib/sheet-sync-healt
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs"; // node:crypto + Buffer
+// A Meta batch may now hand its leads out through the round-robin
+// (crm-sheet-rotation.ts), one full assignment each. That has its own 45 s
+// budget; this is the ceiling above it, so a slow batch finishes rather than
+// being cut off half-assigned.
+export const maxDuration = 300;
 
 function secretMatches(provided: string | null, expected: string): boolean {
   if (!provided) return false;
