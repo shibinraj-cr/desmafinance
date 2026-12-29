@@ -30,6 +30,7 @@ import { releaseLeads } from "./crm-assign";
 import { REMARKETING_STATUS_CODE } from "./crm-reinquiry";
 import { FOLLOW_UP_STATUS_CODE } from "./crm-remarketing";
 import { recordLeadActivity } from "./crm-activity";
+import { ACTIVE_CONSULTANT_WHERE } from "./crm-consultant-active";
 
 export const FOLLOW_UP_CAP_DAYS = 45;
 /** Day the lead joins the Marketing Admin's review list, ahead of the cap. */
@@ -422,12 +423,17 @@ export async function runLifecycleSweep(
     result.campaignsStopped += moved.stopped;
   }
 
-  // One notification per released consultant, and one review digest for the
-  // supervisors — best-effort; the moves have already committed.
+  // One notification per released consultant who is still active, and one review
+  // digest for the supervisors — best-effort; the moves have already committed.
   try {
     if (releasedByOwner.size > 0) {
+      const active = await prisma.user.findMany({
+        where: { id: { in: [...releasedByOwner.keys()] }, ...ACTIVE_CONSULTANT_WHERE },
+        select: { id: true },
+      });
+      const told = active.map((u) => [u.id, releasedByOwner.get(u.id)!] as const);
       await prisma.crmNotification.createMany({
-        data: Array.from(releasedByOwner, ([userId, n]) => ({
+        data: told.map(([userId, n]) => ({
           userId,
           kind: "lifecycle_centralised",
           title: `${n} lead${n === 1 ? "" : "s"} moved to ${target.label}`,

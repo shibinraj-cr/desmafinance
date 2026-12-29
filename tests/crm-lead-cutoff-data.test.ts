@@ -36,6 +36,7 @@ import {
   sendCutoffReminders,
   sendCutoffSummary,
 } from "@/lib/crm-lead-cutoff-data";
+import { ACTIVE_CONSULTANT_WHERE } from "@/lib/crm-consultant-active";
 import { GET as cronGet } from "@/app/api/cron/lead-cutoff/route";
 
 const ist = (dateTime: string) => new Date(`${dateTime.replace(" ", "T")}:00+05:30`);
@@ -117,6 +118,14 @@ describe("sendCutoffReminders", () => {
     db.crmNotification.findMany.mockResolvedValue([{ userId: "b1" }]);
     expect(await sendCutoffReminders("2026-11-16", cutoff)).toBe(0);
     expect(db.crmNotification.createMany).not.toHaveBeenCalled();
+  });
+
+  it("skips anyone whose login or roster row is switched off", async () => {
+    db.crmLeadAssignment.groupBy.mockResolvedValue(["b1", "b2"].map((userId) => ({ userId, _count: { _all: 1 } })));
+    db.user.findMany.mockResolvedValue([{ id: "b2" }]);
+    expect(await sendCutoffReminders("2026-11-16", cutoff)).toBe(1);
+    expect(db.crmNotification.createMany.mock.calls[0][0].data.map((d: { userId: string }) => d.userId)).toEqual(["b2"]);
+    expect(db.user.findMany).toHaveBeenCalledWith({ where: { id: { in: ["b1", "b2"] }, ...ACTIVE_CONSULTANT_WHERE }, select: { id: true } });
   });
 });
 

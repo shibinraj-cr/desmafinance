@@ -58,6 +58,13 @@ describe("notifyReInquiry", () => {
     await notifyReInquiry({ ...base, marketingAdminIds: ["admin9"] });
     expect(db.user.findMany).not.toHaveBeenCalled();
     expect(sent().map((n) => n.userId)).toEqual(["admin9"]);
+    expect(String(sent()[0].body)).toContain("Its consultant is not active");
+    // Either switch being off counts; a login with no roster row doesn't.
+    expect(db.user.findFirst.mock.calls[0][0].where).toEqual({
+      id: "bde1",
+      isActive: true,
+      OR: [{ leadPulseRole: null }, { leadPulseRole: { active: true } }],
+    });
   });
 
   it("tells the Marketing Admin when nobody owns the lead", async () => {

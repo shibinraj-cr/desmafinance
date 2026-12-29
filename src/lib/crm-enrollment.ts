@@ -384,6 +384,7 @@ async function askSalesHead(e: Row, firstAmount: number, actorId: string) {
   });
   await notifyEnrollment({
     userIds: await salesHeadUserIds(),
+    toSalesHeads: true,
     actorUserId: actorId,
     leadId: e.leadId,
     title: "First payment under the minimum",
@@ -847,6 +848,7 @@ export async function markNotReceived(a: EnrollmentAccess, id: string, note: str
     notify: async (e, n) => {
       await notifyEnrollment({
         userIds: await salesHeadUserIds(),
+        toSalesHeads: true,
         actorUserId: a.userId,
         leadId: e.leadId,
         title: "Un-enroll requested: money not received",
