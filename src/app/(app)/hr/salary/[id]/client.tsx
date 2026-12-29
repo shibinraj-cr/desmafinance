@@ -111,6 +111,7 @@ export function SalaryRunDetail({
   canEdit,
   canApprove,
   canDownload,
+  canDownloadCalculation,
   finance,
 }: {
   run: RunHeader;
@@ -118,6 +119,7 @@ export function SalaryRunDetail({
   canEdit: boolean;
   canApprove: boolean;
   canDownload: boolean;
+  canDownloadCalculation: boolean;
   finance: FinanceState | null;
 }) {
   const router = useRouter();
@@ -258,6 +260,15 @@ export function SalaryRunDetail({
             >
               Recompute
             </button>
+          )}
+          {canDownloadCalculation && (
+            <a
+              href={`/api/hr/salary/${run.id}/calculation-export`}
+              title="Excel sheet of every step of the calculation, to check before approving"
+              className="px-md py-sm rounded border border-outline-variant font-bold"
+            >
+              Download calculation (Excel)
+            </a>
           )}
           {canApprove && (
             <button
