@@ -2,7 +2,12 @@ import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
-import { isHrUser, canApproveHr, canDownloadAxis } from "@/lib/hr-rbac";
+import {
+  isHrUser,
+  canApproveHr,
+  canDownloadAxis,
+  canDownloadSalaryCalculation,
+} from "@/lib/hr-rbac";
 import { TopBar } from "@/components/TopBar";
 import { Section } from "@/components/Cards";
 import type { PfSegmentCalc } from "@/lib/hr-pf";
@@ -122,6 +127,7 @@ export default async function SalaryRunDetailPage({ params }: { params: { id: st
           }))}
           canEdit={canApproveHr(perms) && run.status === "draft"}
           canApprove={canApproveHr(perms) && run.status === "draft"}
+          canDownloadCalculation={canDownloadSalaryCalculation(perms) && run.lines.length > 0}
           canDownload={canDownloadAxis(perms) && run.status !== "draft"}
           finance={
             run.status === "draft"

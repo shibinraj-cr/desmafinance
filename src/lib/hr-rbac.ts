@@ -29,6 +29,16 @@ export function canDownloadAxis(p: Permissions | null | undefined): boolean {
 }
 
 /**
+ * Salary calculation sheet, in any run status: anyone who works on salary runs
+ * (HR approvers, or a role holding the Salary Runs page). Not every HR page
+ * holder, because the sheet carries everyone's pay and bank details.
+ */
+export function canDownloadSalaryCalculation(p: Permissions | null | undefined): boolean {
+  if (!p) return false;
+  return canApproveHr(p) || p.pages.includes("/hr/salary");
+}
+
+/**
  * PF (ECR) & ESI statutory returns: HR Manager or Admin ONLY — deliberately
  * narrower than canApproveHr, which Finance Manager also passes (it holds
  * /hr/salary + canApprove for the Axis download). We tell HR Manager apart
