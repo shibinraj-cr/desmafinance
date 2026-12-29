@@ -18,7 +18,7 @@ import { AnnouncementBand } from "@/components/AnnouncementBand";
 import { CelebrationGreeting } from "@/components/CelebrationGreeting";
 import { MeetingActionReminder } from "@/components/MeetingActionReminder";
 import { UncontactedLeadAlarm } from "@/components/UncontactedLeadAlarm";
-import { LeadCheckApprovalPrompt } from "@/components/LeadCheckApprovalPrompt";
+import { AutomationApprovalPrompt } from "@/components/AutomationApprovalPrompt";
 import { LeadQualityReminder } from "@/components/LeadQualityReminder";
 import { uncontactedAlarmScope } from "@/lib/crm-uncontacted-alarm";
 import { dueRemindersFor } from "@/lib/meeting-notes";
@@ -179,9 +179,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           they move to Follow Up. Polls on its own, so it keeps nagging on a page
           the user never leaves. */}
       {alarmScope ? <UncontactedLeadAlarm userId={userId} scope={alarmScope} /> : null}
-      {/* New L2 consultants waiting for the Marketing Admin's yes or no on Lead
-          Check: comes back until each one is answered. */}
-      {alarmScope === "team" ? <LeadCheckApprovalPrompt userId={userId} /> : null}
+      {/* New L2 consultants waiting for the Marketing Admin's yes or no on the
+          automated WhatsApp messages: comes back until each one is answered. */}
+      {alarmScope === "team" ? <AutomationApprovalPrompt userId={userId} /> : null}
       {/* Leads past their quality-rating due date (5 days in the system): every
           30 minutes until rated, with the rating controls in the pop-up. */}
       {qualityReminder ? <LeadQualityReminder userId={userId} /> : null}

@@ -169,32 +169,54 @@ export const CHECKIN_STALE_AFTER_MS = 48 * 3_600_000;
 
 // ── Which consultants ───────────────────────────────────────────────────────
 
-/** Whether the check runs for one L2 consultant. 'pending' sends nothing. */
-export type LeadCheckDecision = "pending" | "on" | "off";
+/** The two automated WhatsApp messages that name a consultant, each decided per L2. */
+export type ConsultantAutomation = "intro" | "leadCheck";
 
-export function parseLeadCheckDecision(value: string | null | undefined): LeadCheckDecision {
+export const AUTOMATION_LABEL: Record<ConsultantAutomation, string> = {
+  intro: "WhatsApp intro",
+  leadCheck: "Lead Check",
+};
+
+/** Whether one of them runs for one L2 consultant. 'pending' sends nothing. */
+export type AutomationDecision = "pending" | "on" | "off";
+
+export function parseLeadCheckDecision(value: string | null | undefined): AutomationDecision {
   return value === "on" || value === "off" ? value : "pending";
 }
 
+export function introDecision(r: { assignIntroPending: boolean; sendAssignIntro: boolean }): AutomationDecision {
+  return r.assignIntroPending ? "pending" : r.sendAssignIntro ? "on" : "off";
+}
+
+export type AutomationColumns = {
+  leadCheck?: AutomationDecision;
+  leadCheckDecidedAt?: Date | null;
+  assignIntroPending?: boolean;
+  sendAssignIntro?: boolean;
+};
+
 /**
- * What a roster change does to the decision. Becoming L2 always asks afresh;
- * the Marketing Admin's own choice on the form IS the answer, anyone else's is
- * not. Every other change (a rename, a pause, a return) leaves it alone.
+ * What a roster change does to the two decisions. Becoming L2 always asks
+ * afresh; the Marketing Admin's own choices on the form ARE the answers, anyone
+ * else's are not. Every other change (a rename, a pause, a return) leaves them.
  */
-export function leadCheckOnRosterChange(opts: {
+export function automationsOnRosterChange(opts: {
   previousRole: string | null;
   nextRole: string;
-  choice: "on" | "off" | null;
+  choices: { intro?: "on" | "off" | null; leadCheck?: "on" | "off" | null };
   byApprover: boolean;
   now: Date;
-}): { leadCheck?: LeadCheckDecision; leadCheckDecidedAt?: Date | null } {
+}): AutomationColumns {
   if (opts.nextRole !== "l2" || opts.previousRole === "l2") return {};
-  if (opts.byApprover && opts.choice) return { leadCheck: opts.choice, leadCheckDecidedAt: opts.now };
-  return { leadCheck: "pending", leadCheckDecidedAt: null };
+  const { intro, leadCheck } = opts.byApprover ? opts.choices : { intro: null, leadCheck: null };
+  return {
+    ...(leadCheck ? { leadCheck, leadCheckDecidedAt: opts.now } : { leadCheck: "pending", leadCheckDecidedAt: null }),
+    ...(intro ? { assignIntroPending: false, sendAssignIntro: intro === "on" } : { assignIntroPending: true }),
+  };
 }
 
 /** The pop-up comes back this often until every waiting consultant is decided. */
-export const LEAD_CHECK_ASK_EVERY_MINUTES = 15;
+export const AUTOMATION_ASK_EVERY_MINUTES = 15;
 
 export type CheckinCandidate = {
   assignedAt: Date;
@@ -208,7 +230,7 @@ export type CheckinCandidate = {
   bdeUserActive: boolean;
   bdeRosterActive: boolean | null;
   bdeRosterRole: string | null;
-  bdeDecision: LeadCheckDecision;
+  bdeDecision: AutomationDecision;
   /** When the check was turned on for this consultant; null = since the start. */
   bdeDecidedAt: Date | null;
 };

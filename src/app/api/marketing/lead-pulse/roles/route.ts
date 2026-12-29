@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
-import { leadCheckOnRosterChange } from "@/lib/crm-lead-check";
-import { isLeadCheckApprover } from "@/lib/crm-lead-check-consultants";
+import { automationsOnRosterChange, introDecision } from "@/lib/crm-lead-check";
+import { isAutomationApprover } from "@/lib/crm-consultant-automations";
 import { getLeadPulseAccess, LEAD_PULSE_ROLE_SLUGS } from "@/lib/lead-pulse-rbac";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,8 @@ const CreateSchema = z.object({
   phone: z.string().max(40).nullable().optional(),
   regionFocus: z.array(z.string()).optional(),
   active: z.boolean().default(true),
-  /** Lead Check for a new L2. Counts only from the Marketing Admin; otherwise the pop-up asks them. */
+  /** The automated WhatsApp messages for a new L2. Count only from the Marketing Admin; otherwise the pop-up asks them. */
+  assignIntro: z.enum(["on", "off"]).nullable().optional(),
   leadCheck: z.enum(["on", "off"]).nullable().optional(),
 });
 
@@ -66,11 +67,11 @@ export async function POST(req: NextRequest) {
   const displayName = data.displayName?.trim() || target.username;
   const phone = data.phone?.trim() || null;
   const previous = await prisma.leadPulseRole.findUnique({ where: { userId: data.userId }, select: { role: true } });
-  const leadCheck = leadCheckOnRosterChange({
+  const automations = automationsOnRosterChange({
     previousRole: previous?.role ?? null,
     nextRole: data.role,
-    choice: data.leadCheck ?? null,
-    byApprover: !!data.leadCheck && (await isLeadCheckApprover(actorId, perms)),
+    choices: { intro: data.assignIntro, leadCheck: data.leadCheck },
+    byApprover: await isAutomationApprover(actorId, perms),
     now: new Date(),
   });
   const upserted = await prisma.leadPulseRole.upsert({
@@ -81,7 +82,7 @@ export async function POST(req: NextRequest) {
       phone,
       regionFocus: data.regionFocus ?? [],
       active: data.active,
-      ...leadCheck,
+      ...automations,
     },
     create: {
       userId: data.userId,
@@ -90,7 +91,7 @@ export async function POST(req: NextRequest) {
       phone,
       regionFocus: data.regionFocus ?? [],
       active: data.active,
-      ...leadCheck,
+      ...automations,
     },
   });
 
@@ -105,6 +106,7 @@ export async function POST(req: NextRequest) {
         displayName,
         regionFocus: data.regionFocus ?? [],
         leadCheck: upserted.leadCheck,
+        assignIntro: introDecision(upserted),
       },
     },
   });

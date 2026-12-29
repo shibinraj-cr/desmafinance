@@ -23,12 +23,17 @@ import {
   setCheckinHandled,
 } from "@/lib/crm-lead-check-dashboard-data";
 
+const intro = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/crm-webhook", () => ({
+  isLeadAssignedCloudEnabled: vi.fn(async () => intro.on),
+  getWabisWebhookConfig: vi.fn(async () => ({ enabled: false, secret: null })),
+}));
 import {
-  isLeadCheckApprover,
-  listLeadCheckConsultants,
-  pendingLeadCheckApprovals,
-  setLeadCheckDecision,
-} from "@/lib/crm-lead-check-consultants";
+  isAutomationApprover,
+  listAutomationConsultants,
+  pendingAutomationApprovals,
+  setAutomationDecision,
+} from "@/lib/crm-consultant-automations";
 import type { Permissions } from "@/lib/rbac";
 
 const thanks = { satisfied: "a", need_info: "b", not_contacted: "c" };
@@ -150,56 +155,85 @@ describe("saveLeadCheckSettings", () => {
   });
 });
 
-describe("per-consultant decision", () => {
+describe("per-consultant decisions", () => {
   const now = new Date("2026-12-29T08:00:00Z");
+  beforeEach(() => {
+    intro.on = true;
+    settings.values = { lead_check_enabled: "1" };
+  });
 
   it("lists every L2, active first, and calls either switched-off flag inactive", async () => {
-    const r = (userId: string, active: boolean, isActive: boolean, leadCheck: string) => ({
-      userId, displayName: userId.toUpperCase(), active, leadCheck, user: { username: userId, isActive },
+    const r = (userId: string, active: boolean, isActive: boolean, leadCheck: string, assignIntroPending = false, sendAssignIntro = true) => ({
+      userId, displayName: userId.toUpperCase(), active, leadCheck, assignIntroPending, sendAssignIntro, user: { username: userId, isActive },
     });
-    db.leadPulseRole.findMany.mockResolvedValue([r("a", true, false, "on"), r("b", true, true, "on"), r("c", false, true, "off"), r("d", true, true, "odd")]);
-    expect(await listLeadCheckConsultants()).toEqual([
-      { userId: "b", name: "B", active: true, decision: "on" },
-      { userId: "d", name: "D", active: true, decision: "pending" },
-      { userId: "a", name: "A", active: false, decision: "on" },
-      { userId: "c", name: "C", active: false, decision: "off" },
+    db.leadPulseRole.findMany.mockResolvedValue([r("a", true, false, "on"), r("b", true, true, "on", false, false), r("c", false, true, "off"), r("d", true, true, "odd", true)]);
+    expect(await listAutomationConsultants()).toEqual([
+      { userId: "b", name: "B", active: true, intro: "off", leadCheck: "on" },
+      { userId: "d", name: "D", active: true, intro: "pending", leadCheck: "pending" },
+      { userId: "a", name: "A", active: false, intro: "on", leadCheck: "on" },
+      { userId: "c", name: "C", active: false, intro: "on", leadCheck: "off" },
     ]);
     expect(db.leadPulseRole.findMany.mock.calls[0][0].where).toEqual({ role: "l2" });
   });
 
-  it("asks only about active L2s still waiting", async () => {
-    db.leadPulseRole.findMany.mockResolvedValue([{ userId: "b", displayName: "", user: { username: "bina" } }]);
-    expect(await pendingLeadCheckApprovals()).toEqual([{ userId: "b", name: "bina" }]);
+  it("asks each open question about active L2s only", async () => {
+    db.leadPulseRole.findMany.mockResolvedValue([
+      { userId: "b", displayName: "", leadCheck: "pending", assignIntroPending: true, user: { username: "bina" } },
+      { userId: "c", displayName: "C", leadCheck: "on", assignIntroPending: true, user: { username: "c" } },
+    ]);
+    expect(await pendingAutomationApprovals()).toEqual([
+      { userId: "b", name: "bina", automation: "intro" },
+      { userId: "b", name: "bina", automation: "leadCheck" },
+      { userId: "c", name: "C", automation: "intro" },
+    ]);
     expect(db.leadPulseRole.findMany.mock.calls[0][0].where).toEqual({
-      role: "l2", active: true, leadCheck: "pending", user: { isActive: true },
+      role: "l2", active: true, user: { isActive: true }, OR: [{ assignIntroPending: true }, { leadCheck: "pending" }],
     });
+  });
+
+  it("doesn't ask about a message that is switched off for everyone", async () => {
+    db.leadPulseRole.findMany.mockResolvedValue([{ userId: "b", displayName: "B", leadCheck: "pending", assignIntroPending: true, user: { username: "b" } }]);
+    settings.values = {};
+    expect(await pendingAutomationApprovals()).toEqual([{ userId: "b", name: "B", automation: "intro" }]);
+    intro.on = false;
+    db.leadPulseRole.findMany.mockClear();
+    expect(await pendingAutomationApprovals()).toEqual([]);
+    expect(db.leadPulseRole.findMany).not.toHaveBeenCalled();
   });
 
   it("asks the Marketing Admin, never a system admin or a BDE", async () => {
     const perms = (p: Partial<Permissions>) => ({ isAdmin: false, roleName: "X", ...p }) as Permissions;
     db.leadPulseRole.findUnique.mockResolvedValue(null);
-    expect(await isLeadCheckApprover("u", perms({ roleName: "Marketing Admin" }))).toBe(true);
-    expect(await isLeadCheckApprover("u", perms({ isAdmin: true, roleName: "Admin" }))).toBe(false);
+    expect(await isAutomationApprover("u", perms({ roleName: "Marketing Admin" }))).toBe(true);
+    expect(await isAutomationApprover("u", perms({ isAdmin: true, roleName: "Admin" }))).toBe(false);
     db.leadPulseRole.findUnique.mockResolvedValue({ role: "l2", active: true });
-    expect(await isLeadCheckApprover("u", perms({}))).toBe(false);
+    expect(await isAutomationApprover("u", perms({}))).toBe(false);
   });
 
   it("records a decision and who made it", async () => {
     db.leadPulseRole.updateMany.mockResolvedValue({ count: 1 });
-    expect(await setLeadCheckDecision({ userId: "b", decision: "on", actorId: "ma", now })).toBe(true);
+    expect(await setAutomationDecision({ userId: "b", automation: "leadCheck", decision: "on", actorId: "ma", now })).toBe(true);
     expect(db.leadPulseRole.updateMany).toHaveBeenCalledWith({
       where: { userId: "b", role: "l2", leadCheck: { not: "on" } },
       data: { leadCheck: "on", leadCheckDecidedAt: now },
     });
     expect(db.leadPulseAuditLog.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ actorUserId: "ma", eventType: "lead_check_decided", targetId: "b" }),
+      data: expect.objectContaining({ actorUserId: "ma", eventType: "automation_decided", targetId: "b" }),
+    });
+    await setAutomationDecision({ userId: "b", automation: "intro", decision: "off", actorId: "ma", now });
+    expect(db.leadPulseRole.updateMany).toHaveBeenLastCalledWith({
+      where: { userId: "b", role: "l2", OR: [{ assignIntroPending: true }, { sendAssignIntro: true }] },
+      data: { assignIntroPending: false, sendAssignIntro: false },
     });
   });
 
-  it("does not let a stale pop-up overturn an answer, or log it", async () => {
+  it.each([
+    ["leadCheck", { leadCheck: "pending" }],
+    ["intro", { assignIntroPending: true }],
+  ] as const)("does not let a stale pop-up overturn an answer on %s, or log it", async (automation, where) => {
     db.leadPulseRole.updateMany.mockResolvedValue({ count: 0 });
-    expect(await setLeadCheckDecision({ userId: "b", decision: "off", actorId: "ma", onlyIfPending: true, now })).toBe(false);
-    expect(db.leadPulseRole.updateMany.mock.calls[0][0].where.leadCheck).toBe("pending");
+    expect(await setAutomationDecision({ userId: "b", automation, decision: "off", actorId: "ma", onlyIfPending: true, now })).toBe(false);
+    expect(db.leadPulseRole.updateMany.mock.calls[0][0].where).toEqual({ userId: "b", role: "l2", ...where });
     expect(db.leadPulseAuditLog.create).not.toHaveBeenCalled();
   });
 });

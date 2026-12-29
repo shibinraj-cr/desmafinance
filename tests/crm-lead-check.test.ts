@@ -9,7 +9,8 @@ import {
   checkinAlert,
   checkinPayload,
   checkinSkipReason,
-  leadCheckOnRosterChange,
+  automationsOnRosterChange,
+  introDecision,
   checkinTemplateParams,
   fillThanks,
   firstName,
@@ -251,25 +252,39 @@ describe("inbound taps", () => {
   });
 });
 
-describe("leadCheckOnRosterChange", () => {
+describe("automationsOnRosterChange", () => {
   const now = new Date("2026-12-29T08:00:00Z");
-  const base = { previousRole: null, nextRole: "l2", choice: null, byApprover: false, now };
-  const asked = { leadCheck: "pending", leadCheckDecidedAt: null };
+  const base = { previousRole: null, nextRole: "l2", choices: {}, byApprover: false, now };
+  const asked = { leadCheck: "pending", leadCheckDecidedAt: null, assignIntroPending: true };
 
-  it("asks about anyone who becomes L2, new or promoted", () => {
-    expect(leadCheckOnRosterChange(base)).toEqual(asked);
-    expect(leadCheckOnRosterChange({ ...base, previousRole: "l1" })).toEqual(asked);
+  it("asks about both messages for anyone who becomes L2, new or promoted", () => {
+    expect(automationsOnRosterChange(base)).toEqual(asked);
+    expect(automationsOnRosterChange({ ...base, previousRole: "l1", byApprover: true })).toEqual(asked);
   });
 
-  it("takes the Marketing Admin's choice on the form, and nobody else's", () => {
-    expect(leadCheckOnRosterChange({ ...base, choice: "on", byApprover: true })).toEqual({ leadCheck: "on", leadCheckDecidedAt: now });
-    expect(leadCheckOnRosterChange({ ...base, choice: "off", byApprover: true })).toEqual({ leadCheck: "off", leadCheckDecidedAt: now });
-    expect(leadCheckOnRosterChange({ ...base, choice: "on", byApprover: false })).toEqual(asked);
+  it("takes the Marketing Admin's choices on the form, and nobody else's", () => {
+    const choices = { intro: "off", leadCheck: "on" } as const;
+    expect(automationsOnRosterChange({ ...base, choices, byApprover: true })).toEqual({
+      leadCheck: "on", leadCheckDecidedAt: now, assignIntroPending: false, sendAssignIntro: false,
+    });
+    expect(automationsOnRosterChange({ ...base, choices, byApprover: false })).toEqual(asked);
   });
 
-  it("leaves the decision alone for an L2 who stays L2, and for L1s and supervisors", () => {
-    expect(leadCheckOnRosterChange({ ...base, previousRole: "l2" })).toEqual({});
-    expect(leadCheckOnRosterChange({ ...base, nextRole: "l1", choice: "on", byApprover: true })).toEqual({});
-    expect(leadCheckOnRosterChange({ ...base, nextRole: "supervisor", previousRole: "l2" })).toEqual({});
+  it("still asks about the one left unanswered", () => {
+    expect(automationsOnRosterChange({ ...base, choices: { intro: "on" }, byApprover: true })).toEqual({
+      leadCheck: "pending", leadCheckDecidedAt: null, assignIntroPending: false, sendAssignIntro: true,
+    });
+  });
+
+  it("leaves the decisions alone for an L2 who stays L2, and for L1s and supervisors", () => {
+    expect(automationsOnRosterChange({ ...base, previousRole: "l2" })).toEqual({});
+    expect(automationsOnRosterChange({ ...base, nextRole: "l1", choices: { intro: "on" }, byApprover: true })).toEqual({});
+    expect(automationsOnRosterChange({ ...base, nextRole: "supervisor", previousRole: "l2" })).toEqual({});
+  });
+
+  it("reads the intro's two columns as one answer", () => {
+    expect(introDecision({ assignIntroPending: true, sendAssignIntro: true })).toBe("pending");
+    expect(introDecision({ assignIntroPending: false, sendAssignIntro: true })).toBe("on");
+    expect(introDecision({ assignIntroPending: false, sendAssignIntro: false })).toBe("off");
   });
 });

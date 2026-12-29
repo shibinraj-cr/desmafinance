@@ -36,7 +36,7 @@ import {
   type CheckinAnswer,
   type LeadCheckConfig,
 } from "./crm-lead-check";
-import { LEAD_CHECK_CONSULTANT_WHERE } from "./crm-lead-check-consultants";
+import { LEAD_CHECK_CONSULTANT_WHERE } from "./crm-consultant-automations";
 import type { WaInboundMessage } from "./wa/inbound";
 import { getWaProvider } from "./wa/registry";
 import { findOrCreateConversationForLead } from "./wa/mirror";

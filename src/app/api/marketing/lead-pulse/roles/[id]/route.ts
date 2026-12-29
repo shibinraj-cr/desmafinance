@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
-import { leadCheckOnRosterChange } from "@/lib/crm-lead-check";
+import { automationsOnRosterChange } from "@/lib/crm-lead-check";
 import { getLeadPulseAccess, LEAD_PULSE_ROLE_SLUGS } from "@/lib/lead-pulse-rbac";
 
 const PatchSchema = z.object({
@@ -43,17 +43,18 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   const update: Record<string, unknown> = {};
   if (data.role !== undefined) {
     update.role = data.role;
-    // Promoted to L2: the Marketing Admin is asked about Lead Check (pop-up).
+    // Promoted to L2: the Marketing Admin is asked about the automated messages (pop-up).
     Object.assign(
       update,
-      leadCheckOnRosterChange({ previousRole: existing.role, nextRole: data.role, choice: null, byApprover: false, now: new Date() }),
+      automationsOnRosterChange({ previousRole: existing.role, nextRole: data.role, choices: {}, byApprover: false, now: new Date() }),
     );
   }
   if (data.displayName !== undefined) update.displayName = data.displayName.trim();
   if (data.phone !== undefined) update.phone = data.phone?.trim() || null;
   if (data.regionFocus !== undefined) update.regionFocus = data.regionFocus;
   if (data.active !== undefined) update.active = data.active;
-  if (data.sendAssignIntro !== undefined) update.sendAssignIntro = data.sendAssignIntro;
+  // While the question is open only the Marketing Admin answers it, not this switch.
+  if (data.sendAssignIntro !== undefined && !existing.assignIntroPending) update.sendAssignIntro = data.sendAssignIntro;
 
   const updated = await prisma.leadPulseRole.update({
     where: { id: params.id },

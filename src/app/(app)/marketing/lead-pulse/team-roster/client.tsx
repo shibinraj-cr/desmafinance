@@ -9,7 +9,7 @@ import {
   leadPulseRoleLabel,
   type LeadPulseRoleSlug,
 } from "@/lib/lead-pulse-rbac";
-import type { LeadCheckDecision } from "@/lib/crm-lead-check";
+import { AUTOMATION_LABEL, type AutomationDecision } from "@/lib/crm-lead-check";
 import { LEAD_PULSE_TOKENS } from "../_theme";
 
 type RosterRow = {
@@ -25,7 +25,8 @@ type RosterRow = {
   sendAssignIntro: boolean;
   /** False once the user can no longer sign in: no automation runs for them. */
   loginActive: boolean;
-  leadCheck: LeadCheckDecision;
+  intro: AutomationDecision;
+  leadCheck: AutomationDecision;
 };
 
 type RegionOption = { code: string; label: string };
@@ -169,6 +170,9 @@ function RosterRow({ row, regions }: { row: RosterRow; regions: RegionOption[] }
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState(row);
+  // Null until the box is clicked: saving anything else must not carry an old
+  // value over an answer given meanwhile in the pop-up or in Settings.
+  const [introDraft, setIntroDraft] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function save() {
@@ -183,7 +187,7 @@ function RosterRow({ row, regions }: { row: RosterRow; regions: RegionOption[] }
         phone: draft.phone,
         regionFocus: draft.regionFocus,
         active: draft.active,
-        sendAssignIntro: draft.sendAssignIntro,
+        ...(introDraft === null ? {} : { sendAssignIntro: introDraft }),
       }),
     });
     setBusy(false);
@@ -366,7 +370,7 @@ function RosterRow({ row, regions }: { row: RosterRow; regions: RegionOption[] }
           >
             {row.active ? "Active" : "Inactive"}
           </span>
-          {editing ? (
+          {editing && row.intro !== "pending" ? (
             <label
               className="mt-[6px] flex items-center gap-[6px] text-[12px] cursor-pointer"
               style={{ color: "var(--lp-on-surface-variant)" }}
@@ -374,13 +378,13 @@ function RosterRow({ row, regions }: { row: RosterRow; regions: RegionOption[] }
             >
               <input
                 type="checkbox"
-                checked={draft.sendAssignIntro}
-                onChange={(e) => setDraft({ ...draft, sendAssignIntro: e.target.checked })}
+                checked={introDraft ?? row.sendAssignIntro}
+                onChange={(e) => setIntroDraft(e.target.checked)}
               />
               WhatsApp intro on assign
             </label>
           ) : (
-            !row.sendAssignIntro && (
+            row.intro === "off" && (
               <div
                 className="mt-[6px] flex items-center gap-[4px] text-[11px]"
                 style={{ color: "var(--lp-on-surface-variant)" }}
@@ -393,12 +397,12 @@ function RosterRow({ row, regions }: { row: RosterRow; regions: RegionOption[] }
           )}
           {!editing && row.role === "l2" && row.active && row.loginActive && (
             <div
-              className="mt-[6px] flex items-center gap-[4px] text-[11px]"
+              className="mt-[6px] text-[11px] space-y-[2px]"
               style={{ color: "var(--lp-on-surface-variant)" }}
-              title="Lead Check asks this consultant's candidates on WhatsApp whether they were contacted. Change it in CRM › WhatsApp › Lead Check › Settings."
+              title="Change these in CRM › WhatsApp › Lead Check › Settings."
             >
-              <span className="material-symbols-outlined" style={{ fontSize: 12 }}>fact_check</span>
-              {row.leadCheck === "on" ? "Lead Check on" : row.leadCheck === "off" ? "Lead Check off" : "Lead Check: not decided yet"}
+              {row.intro === "pending" && <div>WhatsApp intro: not decided yet</div>}
+              <div>Lead Check: {row.leadCheck === "pending" ? "not decided yet" : row.leadCheck}</div>
             </div>
           )}
         </td>
@@ -441,6 +445,7 @@ function RosterRow({ row, regions }: { row: RosterRow; regions: RegionOption[] }
                   // Start from the row as it is now: an old draft would undo a
                   // toggle made since, and switch an inactive consultant back on.
                   setDraft(row);
+                  setIntroDraft(null);
                   setEditing(true);
                 }}
               />
@@ -496,10 +501,10 @@ function IconBtn({
 export function AddBdeButton({
   assignableUsers,
   regions,
-  decidesLeadCheck,
+  decidesAutomations,
 }: {
-  /** The Marketing Admin answers the Lead Check question here; anyone else's new L2 goes to their pop-up. */
-  decidesLeadCheck: boolean;
+  /** The Marketing Admin answers for the automated messages here; anyone else's new L2 goes to their pop-up. */
+  decidesAutomations: boolean;
   assignableUsers: { id: string; username: string; email: string | null }[];
   regions: RegionOption[];
 }) {
@@ -514,6 +519,7 @@ export function AddBdeButton({
     displayName: "",
     phone: "",
     regionFocus: [] as string[],
+    intro: "" as "" | "on" | "off",
     leadCheck: "" as "" | "on" | "off",
   });
 
@@ -558,6 +564,7 @@ export function AddBdeButton({
         displayName: form.displayName.trim() || undefined,
         phone: form.phone.trim() || null,
         regionFocus: form.regionFocus,
+        assignIntro: form.role === "l2" && form.intro ? form.intro : undefined,
         leadCheck: form.role === "l2" && form.leadCheck ? form.leadCheck : undefined,
       }),
     });
@@ -576,6 +583,7 @@ export function AddBdeButton({
       displayName: "",
       phone: "",
       regionFocus: [],
+      intro: "",
       leadCheck: "",
     });
     router.refresh();
@@ -658,28 +666,35 @@ export function AddBdeButton({
                 </Field>
               </div>
               {form.role === "l2" &&
-                (decidesLeadCheck ? (
-                  <fieldset className="space-y-[6px]">
-                    <legend className="text-[13px] font-semibold mb-[4px]">Turn on Lead Check for this consultant?</legend>
-                    <p className="text-[12px]" style={{ color: "var(--lp-on-surface-variant)" }}>
-                      After each lead is assigned, the candidate gets a WhatsApp message asking whether this consultant contacted them.
-                    </p>
-                    {(["on", "off"] as const).map((d) => (
-                      <label key={d} className="flex items-center gap-[8px] text-[14px] cursor-pointer">
-                        <input
-                          type="radio"
-                          name="leadCheck"
-                          required
-                          checked={form.leadCheck === d}
-                          onChange={() => setForm({ ...form, leadCheck: d })}
-                        />
-                        {d === "on" ? "Yes, turn it on" : "No, keep it off"}
-                      </label>
+                (decidesAutomations ? (
+                  <div className="space-y-[12px]">
+                    <div className="text-[13px] font-semibold">Send automatic WhatsApp messages to their candidates?</div>
+                    {(
+                      [
+                        ["intro", "Introduces them as soon as a lead is assigned."],
+                        ["leadCheck", "Asks the candidate later whether this consultant contacted them."],
+                      ] as const
+                    ).map(([a, what]) => (
+                      <fieldset key={a}>
+                        <legend className="text-[13px]">
+                          <span className="font-semibold">{AUTOMATION_LABEL[a]}.</span>{" "}
+                          <span style={{ color: "var(--lp-on-surface-variant)" }}>{what}</span>
+                        </legend>
+                        <div className="flex gap-[20px] mt-[4px]">
+                          {(["on", "off"] as const).map((d) => (
+                            <label key={d} className="flex items-center gap-[8px] text-[14px] cursor-pointer">
+                              <input type="radio" name={a} required checked={form[a] === d} onChange={() => setForm({ ...form, [a]: d })} />
+                              {d === "on" ? "Yes, turn it on" : "No, keep it off"}
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
                     ))}
-                  </fieldset>
+                  </div>
                 ) : (
                   <p className="text-[13px]" style={{ color: "var(--lp-on-surface-variant)" }}>
-                    Lead Check stays off for this consultant until the Marketing Admin confirms it. They&apos;re asked by pop-up while Lead Check is switched on.
+                    The automatic WhatsApp messages (the intro on assignment, and Lead Check) stay off for this consultant until the
+                    Marketing Admin confirms them. They&apos;re asked by pop-up.
                   </p>
                 ))}
               <Field label="Phone (used for the {consultant_phone} merge field)">
