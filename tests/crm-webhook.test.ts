@@ -144,15 +144,27 @@ describe("leadAssignedSkipReason", () => {
     isStudyAbroad: false,
     assigneeRole: "l2",
     assigneeIntroEnabled: true,
+    assigneeIntroPending: false,
+    assigneeActive: true,
     agentDisplayName: "Priya",
   };
+
+  it("never introduces someone who has left", () => {
+    expect(leadAssignedSkipReason({ ...send, assigneeActive: false })).toMatch(/not active/);
+  });
+
+  it("waits for the Marketing Admin's yes, but still names the tier first for an L1", () => {
+    expect(leadAssignedSkipReason({ ...send, assigneeIntroPending: true })).toMatch(/hasn't yet decided/);
+    expect(leadAssignedSkipReason({ ...send, assigneeIntroPending: false })).toBeNull();
+    expect(leadAssignedSkipReason({ ...send, assigneeRole: "l1", assigneeIntroPending: true })).toMatch(/L1 BDE/);
+  });
 
   it("sends for an L2 consultant with the intro switched on", () => {
     expect(leadAssignedSkipReason(send)).toBeNull();
   });
   it("never sends to a candidate who opted out — checked before every other reason", () => {
     expect(leadAssignedSkipReason({ ...send, candidateOptedOut: true })).toMatch(/opted out/);
-    const all = { isStudyAbroad: true, assigneeRole: "l1", assigneeIntroEnabled: false, agentDisplayName: "x" };
+    const all = { isStudyAbroad: true, assigneeRole: "l1", assigneeIntroEnabled: false, assigneeIntroPending: false, assigneeActive: true, agentDisplayName: "x" };
     expect(leadAssignedSkipReason({ ...all, candidateOptedOut: true })).toMatch(/opted out/);
     expect(leadAssignedSkipReason({ ...send, candidateOptedOut: false })).toBeNull();
   });
@@ -164,7 +176,7 @@ describe("leadAssignedSkipReason", () => {
     expect(leadAssignedSkipReason({ ...send, assigneeIntroEnabled: undefined })).toBeNull();
   });
   it("names the more fundamental reason first when several apply", () => {
-    const all = { isStudyAbroad: true, assigneeRole: "l1", assigneeIntroEnabled: false, agentDisplayName: "Dilna" };
+    const all = { isStudyAbroad: true, assigneeRole: "l1", assigneeIntroEnabled: false, assigneeIntroPending: false, assigneeActive: true, agentDisplayName: "Dilna" };
     expect(leadAssignedSkipReason(all)).toMatch(/Study Abroad/);
     expect(leadAssignedSkipReason({ ...all, isStudyAbroad: false })).toMatch(/L1 BDE/);
     expect(leadAssignedSkipReason({ ...all, isStudyAbroad: false, assigneeRole: "l2" })).toMatch(/Team Roster/);

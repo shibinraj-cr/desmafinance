@@ -167,6 +167,57 @@ export function parseLeadCheckConfig(raw: Partial<Record<string, string | null>>
  */
 export const CHECKIN_STALE_AFTER_MS = 48 * 3_600_000;
 
+// ── Which consultants ───────────────────────────────────────────────────────
+
+/** The two automated WhatsApp messages that name a consultant, each decided per L2. */
+export type ConsultantAutomation = "intro" | "leadCheck";
+
+export const AUTOMATION_LABEL: Record<ConsultantAutomation, string> = {
+  intro: "WhatsApp intro",
+  leadCheck: "Lead Check",
+};
+
+/** Whether one of them runs for one L2 consultant. 'pending' sends nothing. */
+export type AutomationDecision = "pending" | "on" | "off";
+
+export function parseLeadCheckDecision(value: string | null | undefined): AutomationDecision {
+  return value === "on" || value === "off" ? value : "pending";
+}
+
+export function introDecision(r: { assignIntroPending: boolean; sendAssignIntro: boolean }): AutomationDecision {
+  return r.assignIntroPending ? "pending" : r.sendAssignIntro ? "on" : "off";
+}
+
+export type AutomationColumns = {
+  leadCheck?: AutomationDecision;
+  leadCheckDecidedAt?: Date | null;
+  assignIntroPending?: boolean;
+  sendAssignIntro?: boolean;
+};
+
+/**
+ * What a roster change does to the two decisions. Becoming L2 always asks
+ * afresh; the Marketing Admin's own choices on the form ARE the answers, anyone
+ * else's are not. Every other change (a rename, a pause, a return) leaves them.
+ */
+export function automationsOnRosterChange(opts: {
+  previousRole: string | null;
+  nextRole: string;
+  choices: { intro?: "on" | "off" | null; leadCheck?: "on" | "off" | null };
+  byApprover: boolean;
+  now: Date;
+}): AutomationColumns {
+  if (opts.nextRole !== "l2" || opts.previousRole === "l2") return {};
+  const { intro, leadCheck } = opts.byApprover ? opts.choices : { intro: null, leadCheck: null };
+  return {
+    ...(leadCheck ? { leadCheck, leadCheckDecidedAt: opts.now } : { leadCheck: "pending", leadCheckDecidedAt: null }),
+    ...(intro ? { assignIntroPending: false, sendAssignIntro: intro === "on" } : { assignIntroPending: true }),
+  };
+}
+
+/** The pop-up comes back this often until every waiting consultant is decided. */
+export const AUTOMATION_ASK_EVERY_MINUTES = 15;
+
 export type CheckinCandidate = {
   assignedAt: Date;
   assignmentUserId: string;
@@ -179,6 +230,9 @@ export type CheckinCandidate = {
   bdeUserActive: boolean;
   bdeRosterActive: boolean | null;
   bdeRosterRole: string | null;
+  bdeDecision: AutomationDecision;
+  /** When the check was turned on for this consultant; null = since the start. */
+  bdeDecidedAt: Date | null;
 };
 
 /**
@@ -196,9 +250,10 @@ export function checkinSkipReason(c: CheckinCandidate, now: Date, delayHours: nu
   if (c.stageParked) return "The lead is in a parked stage (centralised or re-marketing).";
   if (c.isStudyAbroad) return "Study Abroad leads are not part of this check.";
   if (!c.bdeUserActive || !c.bdeRosterActive) return "The consultant is no longer active.";
-  const role = (c.bdeRosterRole ?? "").toLowerCase();
-  if (role !== "l1" && role !== "l2") return "The lead's owner is not an L1/L2 consultant.";
+  if ((c.bdeRosterRole ?? "").toLowerCase() !== "l2") return "The lead's owner is not an L2 consultant.";
+  if (c.bdeDecision !== "on") return "Lead Check is not turned on for this consultant.";
   const due = checkinDueAt(c.assignedAt, delayHours);
+  if (c.bdeDecidedAt && due < c.bdeDecidedAt) return "It fell due before Lead Check was turned on for this consultant.";
   if (now.getTime() - due.getTime() > CHECKIN_STALE_AFTER_MS) return "Its send time passed more than 2 days ago.";
   return null;
 }

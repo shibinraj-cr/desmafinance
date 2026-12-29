@@ -2,12 +2,12 @@
 
 /**
  * One poll for every CRM pop-up. Each reminder (the uncontacted-lead alarm, the
- * quality-rating reminder) subscribes to its part; the feed fetches all
+ * quality-rating reminder, the automation approval) subscribes to its part; the feed fetches all
  * subscribed parts together from /api/crm/attention once a minute while the tab
  * is visible, and on return to the tab. Each pop-up keeps its own cadence for
  * re-opening — only the fetching is shared.
  */
-export type AttentionPart = "uncontacted" | "quality";
+export type AttentionPart = "uncontacted" | "quality" | "automations";
 type Listener = (data: unknown) => void;
 
 const POLL_MS = 60_000;

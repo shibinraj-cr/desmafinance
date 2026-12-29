@@ -444,6 +444,14 @@ model LeadPulseRole {
   // someone who holds leads without being the consultant the intro announces,
   // e.g. a supervisor rostered as L2. Toggled on the Team Roster page.
   sendAssignIntro Boolean  @default(true)
+  // The Marketing Admin has not yet said whether that intro should go out for
+  // this person; while true, none does. Asked (pop-up) whenever someone becomes L2.
+  assignIntroPending Boolean   @default(true)
+  // Lead Handling Check for this consultant: 'pending' | 'on' | 'off'. Only an
+  // active L2 marked 'on' has candidates asked; 'pending' is asked with the intro.
+  leadCheck          String    @default("pending")
+  // When that was decided; null = on since before the decision existed.
+  leadCheckDecidedAt DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
