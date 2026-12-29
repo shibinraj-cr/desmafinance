@@ -45,6 +45,25 @@ export function parseCheckinPayload(
 }
 
 /**
+ * A test send from Settings has no check-in row, so its payload names the admin
+ * who sent it instead: `lhc:test-<userId>:<answer>`. Enough for a tap to get the
+ * same thank-you a candidate gets, while nothing reaches the dashboard.
+ */
+const TEST_ID_PREFIX = "test-";
+
+export function testCheckinId(userId: string): string {
+  return `${TEST_ID_PREFIX}${userId}`;
+}
+
+/** The admin behind a test send, or null for a real check-in. */
+export function testCheckinSender(checkinId: string | null | undefined): string | null {
+  return checkinId?.startsWith(TEST_ID_PREFIX) ? checkinId.slice(TEST_ID_PREFIX.length) || null : null;
+}
+
+/** Stands in for the candidate's name in a test message and its thank-you. */
+export const TEST_CANDIDATE_NAME = "Test";
+
+/**
  * Read an answer from a button's TEXT — the fallback when a tap arrives without
  * our payload (a relay that drops it, or a template edited in Business Manager).
  * "Not contacted" is tested first: "Yes, need more info" and "Not contacted yet"

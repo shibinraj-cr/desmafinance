@@ -19,7 +19,6 @@ import {
   LEAD_CHECK_SINCE_KEY,
   LEAD_CHECK_TEMPLATE_KEY,
   LEAD_CHECK_THANKS_KEY,
-  checkinTemplateParams,
   checkinTemplateProblems,
   parseLeadCheckConfig,
   type CheckinAnswer,
@@ -281,25 +280,4 @@ export async function saveLeadCheckSettings(input: LeadCheckSettingsInput, userI
   await setSetting(LEAD_CHECK_THANKS_KEY, JSON.stringify(input.thanks), userId);
   await setSetting(LEAD_CHECK_CALL_TASK_KEY, input.callTask ? "1" : "0", userId);
   await setSetting(LEAD_CHECK_ENABLED_KEY, input.enabled ? "1" : "0", userId);
-}
-
-/**
- * Send the chosen template to one number, as a preview of exactly what a
- * candidate gets. No check-in row is written, so a tap on it is recorded
- * nowhere — it is only for seeing the message and its buttons.
- */
-export async function sendLeadCheckTest(opts: {
-  toE164: string;
-  consultantName: string;
-  template: string;
-}): Promise<{ ok: boolean; detail: string }> {
-  const provider = await getWaProvider();
-  if (provider.key !== "cloud") return { ok: false, detail: "WhatsApp is not on the Cloud API, so templates can't be sent." };
-  const result = await provider.sendTemplate({
-    toE164: opts.toE164,
-    template: opts.template,
-    params: checkinTemplateParams({ checkinId: "test", candidateName: "Test", consultantName: opts.consultantName }),
-    endpointUrl: null,
-  });
-  return result.ok ? { ok: true, detail: "Sent. Check that WhatsApp." } : { ok: false, detail: result.body || "WhatsApp refused it." };
 }
