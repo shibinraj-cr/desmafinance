@@ -7732,3 +7732,106 @@ model PerfWaUnanswered {
   @@unique([groupName, queryAt])
   @@index([date])
 }
+
+// ─── Meta Bills (/finance/meta-bills) ───────────────────────────────────────
+//
+// A register of what Meta charged for ads. Two sources meet on Meta's own
+// transaction id: the daily API import (amount before GST, no invoice number)
+// and the tax-invoice PDF Finance uploads (everything else). Nothing here
+// posts to the ledger.
+
+/// The ad accounts whose bills belong to the company. An allow-list: the token
+/// can see accounts that are not ours, and a PDF for one must be refused.
+model MetaBillAccount {
+  id            String     @id @default(cuid())
+  /// Meta's numeric id, without the "act_" prefix.
+  adAccountId   String     @unique
+  name          String
+  active        Boolean    @default(true)
+  /// First day the API import reads for this account.
+  importFrom    DateTime   @db.Date
+  /// Everything up to this day has been read at least once.
+  syncedThrough DateTime?  @db.Date
+  lastSyncAt    DateTime?
+  lastError     String?
+  /// Billing events the last sync saw but does not record (refunds, failures).
+  syncNote      String?
+  /// Newest account status Meta reported ("Active", "Payment Needed"), and when.
+  metaStatus    String?
+  metaStatusAt  DateTime?
+  createdById   String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  bills         MetaBill[]
+}
+
+model MetaBill {
+  id              String             @id @default(cuid())
+  accountId       String
+  account         MetaBillAccount    @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  transactionId   String
+  /// The invoice's own date once one is uploaded; until then the IST day Meta
+  /// logged the charge, which can be a couple of days later.
+  billDate        DateTime           @db.Date
+  currency        String             @default("INR")
+  /// Ad spend before GST, GST, and what the card paid. From the invoice when
+  /// there is one, else from the API with GST worked out at 18%.
+  net             Decimal            @db.Decimal(14, 2)
+  tax             Decimal            @db.Decimal(14, 2)
+  total           Decimal            @db.Decimal(14, 2)
+  /// What the API said, kept beside the invoice's figure so the two can be compared.
+  apiNet          Decimal?           @db.Decimal(14, 2)
+  apiChargedAt    DateTime?
+  /// Everything below comes from the PDF; null until it is uploaded.
+  invoiceNumber   String?            @unique
+  uploadId        String?
+  upload          MetaBillUpload?    @relation(fields: [uploadId], references: [id], onDelete: SetNull)
+  uploadPage      Int?
+  paymentMethod   String?
+  referenceNumber String?
+  supplierGstin   String?
+  buyerGstin      String?
+  /// Something on the invoice that did not add up, in words.
+  warning         String?
+  campaigns       MetaBillCampaign[]
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@unique([accountId, transactionId])
+  @@index([billDate])
+}
+
+model MetaBillCampaign {
+  id         String    @id @default(cuid())
+  billId     String
+  bill       MetaBill  @relation(fields: [billId], references: [id], onDelete: Cascade)
+  position   Int
+  name       String
+  periodFrom DateTime? @db.Date
+  periodTo   DateTime? @db.Date
+  /// Before GST, like MetaBill.net.
+  amount     Decimal   @db.Decimal(14, 2)
+  /// [{ name, result, amount }] — the ad sets under the campaign.
+  adSets     Json
+
+  @@index([billId])
+  @@index([name])
+}
+
+/// One uploaded invoice PDF, holding one bill or a month of them.
+model MetaBillUpload {
+  id           String     @id @default(cuid())
+  name         String
+  blobPathname String     @unique
+  size         Int
+  sha256       String     @unique
+  found        Int
+  added        Int
+  matched      Int
+  unchanged    Int
+  /// Invoices in the file that were not recorded, each with its reason.
+  problems     String[]
+  uploadedById String?
+  createdAt    DateTime   @default(now())
+  bills        MetaBill[]
+}
