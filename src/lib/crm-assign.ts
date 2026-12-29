@@ -115,10 +115,13 @@ export async function assignLeadTo(
   let targetRole: string | null = null;
   // Same reason: the assignee's own Team Roster switch for that intro.
   let targetIntroEnabled = true;
+  let targetIntroPending = false;
+  // HR relieving someone turns off their login and leaves the roster row active.
+  let targetCanSignIn = true;
   if (targetUserId) {
     const role = await prisma.leadPulseRole.findUnique({
       where: { userId: targetUserId },
-      select: { role: true, active: true, displayName: true, sendAssignIntro: true },
+      select: { role: true, active: true, displayName: true, sendAssignIntro: true, assignIntroPending: true, user: { select: { isActive: true } } },
     });
     if (!role || !role.active || (role.role !== "l1" && role.role !== "l2")) {
       throw badRequest("Assignee must be an active L1/L2 BDE", "invalid_assignee");
@@ -126,6 +129,8 @@ export async function assignLeadTo(
     targetName = role.displayName;
     targetRole = role.role;
     targetIntroEnabled = role.sendAssignIntro;
+    targetIntroPending = role.assignIntroPending;
+    targetCanSignIn = role.user.isActive;
   }
 
   // Fresh interest out of the central pool is a new consultant's lead — the
@@ -245,6 +250,8 @@ export async function assignLeadTo(
       agentPhone: updated.assignedTo?.leadPulseRole?.phone,
       assigneeRole: targetRole,
       assigneeIntroEnabled: targetIntroEnabled,
+      assigneeIntroPending: targetIntroPending,
+      assigneeActive: targetCanSignIn,
     });
   }
 
