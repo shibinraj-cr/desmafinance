@@ -35,6 +35,8 @@ import type { DmChannel } from "./webhook";
 const GRAPH_HOST = "https://graph.facebook.com";
 export const DEFAULT_IG_API_VERSION = "v24.0";
 const TIMEOUT_MS = 6_000;
+/** Past this, a send's own request has certainly given up. */
+export const DM_SEND_TIMEOUT_MS = TIMEOUT_MS + 2_000;
 
 export type IgConfig = {
   pageId: string | null;
@@ -89,7 +91,10 @@ export async function getIgConfig(): Promise<IgConfig> {
   };
 }
 
-type GraphResult = { ok: true; json: unknown } | { ok: false; detail: string };
+type GraphResult =
+  | { ok: true; json: unknown }
+  /** `noAnswer`: Meta never replied, so whether it acted is unknown. */
+  | { ok: false; detail: string; noAnswer?: boolean };
 
 async function graph(
   cfg: { apiVersion: string; token: string | null },
@@ -123,7 +128,7 @@ async function graph(
       return { ok: true, json: {} };
     }
   } catch (e) {
-    return { ok: false, detail: e instanceof Error ? `${e.name}: ${e.message}` : "request failed" };
+    return { ok: false, detail: e instanceof Error ? `${e.name}: ${e.message}` : "request failed", noAnswer: true };
   }
 }
 
@@ -279,7 +284,10 @@ export async function hasEarlierConversation(
   return "none";
 }
 
-export type IgSendResult = { ok: true; mid: string | null } | { ok: false; detail: string };
+export type IgSendResult =
+  | { ok: true; mid: string | null }
+  /** `noAnswer`: the request timed out, so the message may still have gone. */
+  | { ok: false; detail: string; noAnswer?: boolean };
 
 /**
  * Send one text DM, optionally with quick-reply buttons.
@@ -308,13 +316,13 @@ export async function sendDmText(
     });
 
   let r = await send(true);
-  if (!r.ok && quickReplies?.length) {
+  if (!r.ok && !r.noAnswer && quickReplies?.length) {
     logger.info("ig_send_quick_replies_rejected", { detail: r.detail.slice(0, 200) });
     r = await send(false);
   }
   if (!r.ok) {
     logger.warn("ig_send_failed", { detail: r.detail.slice(0, 200) });
-    return { ok: false, detail: r.detail };
+    return { ok: false, detail: r.detail, ...(r.noAnswer ? { noAnswer: true } : {}) };
   }
   return { ok: true, mid: str(obj(r.json).message_id) };
 }

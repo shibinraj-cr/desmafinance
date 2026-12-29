@@ -39,6 +39,9 @@ export type DmChannel = "instagram" | "messenger";
 /** Webhook object → channel. Anything else is not a DM delivery. */
 const OBJECT_CHANNEL: Record<string, DmChannel> = { instagram: "instagram", page: "messenger" };
 
+/** One file on a DM. `url` is Meta's CDN link, and expires. */
+export type DmAttachment = { type: string; url: string };
+
 export type IgEvent = {
   channel: DmChannel;
   /** "in" = the candidate wrote; "echo" = the business wrote (us or a person). */
@@ -51,6 +54,8 @@ export type IgEvent = {
   text: string | null;
   quickReplyPayload: string | null;
   attachmentType: string | null;
+  /** Every attachment on the message that carried a link to its file. */
+  attachments: DmAttachment[];
   occurredAt: Date | null;
   /** Arrived on `standby`: another app owns this conversation. */
   standby: boolean;
@@ -115,6 +120,11 @@ function eventFrom(raw: unknown, channel: DmChannel, entryAccountId: string | nu
       text: asStr(message.text),
       quickReplyPayload: asStr(asObj(message.quick_reply)?.payload),
       attachmentType: message.is_unsupported === true ? "unsupported" : firstType,
+      attachments: attachments.flatMap((raw) => {
+        const a = asObj(raw);
+        const url = asStr(asObj(a?.payload)?.url);
+        return url ? [{ type: asStr(a?.type) ?? "file", url }] : [];
+      }),
       occurredAt,
       standby,
     };
@@ -132,6 +142,7 @@ function eventFrom(raw: unknown, channel: DmChannel, entryAccountId: string | nu
       text: asStr(postback.title),
       quickReplyPayload: asStr(postback.payload),
       attachmentType: null,
+      attachments: [],
       occurredAt,
       standby,
     };

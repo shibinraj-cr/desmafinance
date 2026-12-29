@@ -8,9 +8,8 @@ import { getCrmAccess } from "@/lib/crm-rbac";
 import { isSessionOpen, markConversationRead } from "@/lib/wa/mirror";
 import { canActOnConversation, canAssignConversation, canViewConversation } from "@/lib/wa/access";
 import { leadOwnersForPhone } from "@/lib/wa/identity";
-import { findLeadDuplicates } from "@/lib/crm-leads";
+import { assertActiveBde, inboxLeadSelect, loadInboxLeadContext, serializeInboxLead } from "@/lib/crm-inbox-lead";
 import { assignLeadTo } from "@/lib/crm-assign";
-import { normalizeQuality } from "@/lib/crm-lead-quality";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -27,39 +26,7 @@ const conversationSelect = {
   sessionExpiresAt: true,
   awaitingReply: true,
   assignedToId: true,
-  lead: {
-    select: {
-      id: true,
-      candidateName: true,
-      email: true,
-      phone: true,
-      assignedToId: true,
-      // The ids, not just the labels: the rail edits these in place, and a
-      // dropdown cannot preselect what it was only given the label of.
-      statusId: true,
-      serviceId: true,
-      sourceId: true,
-      qualificationId: true,
-      qualificationOther: true,
-      subStatusId: true,
-      subStatusSince: true,
-      country: true,
-      studyDestination: true,
-      temperature: true,
-      qualityRating: true,
-      qualityReasonId: true,
-      qualityNote: true,
-      qualityDueAt: true,
-      qualityReason: { select: { label: true } },
-      emailKey: true,
-      phoneE164: true,
-      status: { select: { label: true, color: true } },
-      service: { select: { name: true } },
-      source: { select: { label: true } },
-      qualification: { select: { label: true } },
-      subStatus: { select: { label: true } },
-    },
-  },
+  lead: { select: inboxLeadSelect },
   assignedTo: { select: { id: true, username: true, leadPulseRole: { select: { displayName: true } } } },
 } as const;
 
@@ -147,32 +114,7 @@ export const GET = withApiHandler(async (_req: Request, { params }: { params: { 
     userId,
   );
 
-  // Duplicates and recent activity are fetched with the thread rather than on
-  // demand: both are things you want to know BEFORE replying, and a panel that
-  // loads them after the first keystroke tells you too late.
-  const [duplicates, activity] = await Promise.all([
-    conversation.lead
-      ? findLeadDuplicates({
-          id: conversation.lead.id,
-          emailKey: conversation.lead.emailKey,
-          phoneE164: conversation.lead.phoneE164,
-        }).catch(() => [])
-      : Promise.resolve([]),
-    conversation.lead
-      ? prisma.leadActivity.findMany({
-          where: { leadId: conversation.lead.id },
-          orderBy: { occurredAt: "desc" },
-          take: 3,
-          select: {
-            id: true,
-            type: true,
-            summary: true,
-            occurredAt: true,
-            actor: { select: { username: true, leadPulseRole: { select: { displayName: true } } } },
-          },
-        })
-      : Promise.resolve([]),
-  ]);
+  const { duplicates, activity } = await loadInboxLeadContext(conversation.lead);
 
   // Opening clears the badge — but only for someone who owns the work.
   // `unreadCount` is one shared column, not per-user, so letting any viewer zero
@@ -189,46 +131,9 @@ export const GET = withApiHandler(async (_req: Request, { params }: { params: { 
       lastInboundAt: conversation.lastInboundAt,
       sessionExpiresAt: conversation.sessionExpiresAt,
       sessionOpen: isSessionOpen(conversation.sessionExpiresAt),
-      lead: conversation.lead
-        ? {
-            id: conversation.lead.id,
-            candidateName: conversation.lead.candidateName,
-            email: conversation.lead.email,
-            phone: conversation.lead.phone,
-            statusId: conversation.lead.statusId,
-            serviceId: conversation.lead.serviceId,
-            sourceId: conversation.lead.sourceId,
-            qualificationId: conversation.lead.qualificationId,
-            qualificationOther: conversation.lead.qualificationOther,
-            subStatusId: conversation.lead.subStatusId,
-            subStatusLabel: conversation.lead.subStatus?.label ?? null,
-            subStatusSince: conversation.lead.subStatusSince,
-            country: conversation.lead.country,
-            studyDestination: conversation.lead.studyDestination,
-            temperature: conversation.lead.temperature,
-            quality: {
-              rating: normalizeQuality(conversation.lead.qualityRating),
-              reason: conversation.lead.qualityReasonId
-                ? { id: conversation.lead.qualityReasonId, label: conversation.lead.qualityReason?.label ?? "" }
-                : null,
-              note: conversation.lead.qualityNote,
-              dueAt: conversation.lead.qualityDueAt,
-            },
-            statusLabel: conversation.lead.status?.label ?? null,
-            statusColor: conversation.lead.status?.color ?? null,
-            serviceName: conversation.lead.service?.name ?? null,
-            sourceLabel: conversation.lead.source?.label ?? null,
-            qualificationLabel: conversation.lead.qualification?.label ?? null,
-          }
-        : null,
+      lead: conversation.lead ? serializeInboxLead(conversation.lead) : null,
       duplicates,
-      activity: activity.map((a) => ({
-        id: a.id,
-        type: a.type,
-        summary: a.summary,
-        occurredAt: a.occurredAt,
-        actorName: a.actor?.leadPulseRole?.displayName ?? a.actor?.username ?? null,
-      })),
+      activity,
       assignedTo: conversation.assignedTo
         ? {
             id: conversation.assignedTo.id,
@@ -317,17 +222,7 @@ export const PATCH = withApiHandler(async (req: Request, { params }: { params: {
     if (conversation.leadId) {
       await assignLeadTo(conversation.leadId, patch.assignedToId, userId);
     } else {
-      if (patch.assignedToId) {
-        // Same roster rule the lead assign route enforces, so a thread can never
-        // be parked on someone who is not an active consultant.
-        const role = await prisma.leadPulseRole.findUnique({
-          where: { userId: patch.assignedToId },
-          select: { role: true, active: true },
-        });
-        if (!role || !role.active || (role.role !== "l1" && role.role !== "l2")) {
-          throw badRequest("Assignee must be an active L1/L2 BDE", "invalid_assignee");
-        }
-      }
+      if (patch.assignedToId) await assertActiveBde(patch.assignedToId);
       await prisma.waConversation.update({ where: { id: conversation.id }, data: { assignedToId: patch.assignedToId } });
     }
   }

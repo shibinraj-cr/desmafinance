@@ -50,8 +50,12 @@ import {
   qualificationQuickReplies,
   renderAutoAskText,
 } from "./auto-ask";
-import { fetchDmProfile, hasEarlierConversation, sendDmText, switchesFor, type IgConfig } from "./graph";
+import { DM_SEND_TIMEOUT_MS, fetchDmProfile, hasEarlierConversation, sendDmText, switchesFor, type IgConfig } from "./graph";
 import type { DmChannel, IgEvent } from "./webhook";
+import { recordDmSent } from "./activity";
+import { refreshDmThreadState } from "./thread-state";
+import { assignLeadTo } from "../crm-assign";
+import { leadOwnersForPhone } from "../wa/identity";
 
 /**
  * What differs between the channels. The sources are seeded by migrations
@@ -126,6 +130,7 @@ const CONTACT_SELECT = {
   humanRepliedAt: true,
   autoAskBlocked: true,
   firstInboundAt: true,
+  assignedToId: true,
 } satisfies Prisma.IgContactSelect;
 
 type Contact = Prisma.IgContactGetPayload<{ select: typeof CONTACT_SELECT }>;
@@ -187,6 +192,25 @@ function leadNameFor(c: Contact): string {
 }
 
 /**
+ * Someone was already handling this chat from the inbox when it gained a lead.
+ * The lead is the owner of record from here on, so unless it follows them the
+ * chat drops out of their inbox mid-conversation. A candidate who already has a
+ * consultant, on any lead with this number, stays with that consultant.
+ */
+async function keepChatOwner(leadId: string, contact: Contact): Promise<void> {
+  if (!contact.assignedToId) return;
+  try {
+    const lead = await prisma.lead.findUnique({ where: { id: leadId }, select: { assignedToId: true, phoneE164: true } });
+    if (!lead || lead.assignedToId || (await leadOwnersForPhone(lead.phoneE164)).length > 0) return;
+    await assignLeadTo(leadId, contact.assignedToId, null, {
+      via: `handling the ${CHANNELS[channelOf(contact.channel)].label}`,
+    });
+  } catch (e) {
+    logger.warn("ig_lead_assign_failed", { message: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+/**
  * Turn a contact that now has a phone or email into a lead, or tie it to the
  * lead that already has them. Returns the contact as it stands afterwards.
  */
@@ -211,12 +235,13 @@ async function linkOrCreateLead(contact: Contact, occurredAt: Date, batch: Batch
   if (existing) {
     const claimed = await prisma.igContact.updateMany({
       where: { id: contact.id, leadId: null },
-      data: { leadId: existing.id, linkedAt: new Date(), leadCreated: false },
+      data: { leadId: existing.id, linkedAt: new Date(), leadCreated: false, assignedToId: null },
     });
     // Only the request that made the link folds the re-inquiry, so two racing
     // deliveries cannot raise two follow-up tasks for one DM.
     if (claimed.count === 1) {
       batch.summary.leadsLinked++;
+      await keepChatOwner(existing.id, contact);
       const ctx = await resolveReInquiryContext();
       const outcome = await recordReInquiry(
         { leadId: existing.id, source: CHANNELS[channel].label, campaign: null, occurredAt },
@@ -268,12 +293,13 @@ async function linkOrCreateLead(contact: Contact, occurredAt: Date, batch: Batch
         summary: `Created from ${CHANNELS[channel].via}${contact.username ? ` (@${contact.username})` : ""}`,
         metadata: { channel, igsid: contact.igsid },
       });
+      await keepChatOwner(lead.id, contact);
     }
   }
 
   await prisma.igContact.updateMany({
     where: { id: contact.id, leadId: null },
-    data: { leadId, linkedAt: new Date(), leadCreated: true, leadNameSet: name },
+    data: { leadId, linkedAt: new Date(), leadCreated: true, leadNameSet: name, assignedToId: null },
   });
   return { ...contact, leadId, leadCreated: true, leadNameSet: name };
 }
@@ -401,8 +427,13 @@ async function maybeAutoAsk(
         if (!isUniqueViolation(e)) throw e;
         await prisma.igMessage.update({ where: { id: row.id }, data: { sendStatus: "sent" } });
       });
+    await refreshDmThreadState(c.id);
     return;
   }
+
+  // No answer from Meta: it may have been delivered. Left at "sending", with the
+  // claim kept, for the echo to settle.
+  if (sent.noAnswer) return;
 
   // Undo the claim so the counters say what candidates actually received.
   await prisma.igMessage.update({ where: { id: row.id }, data: { sendStatus: "failed", sendError: sent.detail.slice(0, 500) } });
@@ -440,6 +471,7 @@ async function ingestInbound(ev: IgEvent, batch: BatchContext): Promise<void> {
         body: ev.text,
         quickReplyPayload: ev.quickReplyPayload,
         attachmentType: ev.attachmentType,
+        ...(ev.attachments.length ? { attachments: ev.attachments } : {}),
         providerMessageId: ev.mid,
         occurredAt,
       },
@@ -454,9 +486,16 @@ async function ingestInbound(ev: IgEvent, batch: BatchContext): Promise<void> {
 
   // ── Everything below is best-effort: the message is safe. ──────────────
   try {
+    // Before the Graph lookups, so the inbox shows the message without waiting
+    // on them.
+    await prisma.igContact.update({ where: { id: before.id }, data: { unreadCount: { increment: 1 }, status: "open" } });
+    await refreshDmThreadState(before.id);
+  } catch (e) {
+    logger.warn("ig_thread_state_failed", { message: e instanceof Error ? e.message : String(e) });
+  }
+  try {
     let contact = before;
     const contactPatch: Prisma.IgContactUncheckedUpdateInput = {
-      lastInboundAt: occurredAt,
       ...(before.firstInboundAt ? {} : { firstInboundAt: occurredAt }),
     };
 
@@ -501,6 +540,22 @@ async function ingestInbound(ev: IgEvent, batch: BatchContext): Promise<void> {
   }
 }
 
+/** Nobody reads and answers this fast; Business Suite's auto-reply and away message do. */
+const INSTANT_REPLY_MS = 10_000;
+
+/**
+ * Whether an echo is one of Business Suite's own automations. Meta doesn't mark
+ * them, so it goes by speed. Taken for a person's reply, one would clear a new
+ * chat from "Needs reply" before anybody had seen it.
+ */
+async function isInstantReply(contactId: string, at: Date): Promise<boolean> {
+  const inbound = await prisma.igMessage.findFirst({
+    where: { contactId, direction: "in", occurredAt: { gte: new Date(at.getTime() - INSTANT_REPLY_MS), lte: at } },
+    select: { id: true },
+  });
+  return !!inbound;
+}
+
 /**
  * One message the BUSINESS sent: either our own auto-ask coming back, or a
  * person on the team replying in Business Suite / the Instagram app. The
@@ -518,43 +573,60 @@ async function ingestEcho(ev: IgEvent, batch: BatchContext): Promise<void> {
 
   const { contact } = await findOrCreateContact(ev.channel, ev.igsid, null);
 
-  // Ours? An auto-ask row still waiting for its id, with the same text, sent
-  // in the last few minutes.
+  const occurredAt = ev.occurredAt ?? new Date();
+
+  // Ours? A row DesGro sent — auto-ask, or a reply from the CRM inbox — still
+  // waiting for its id, with the same text, in the last few minutes.
   if (ev.text) {
     const pending = await prisma.igMessage.findFirst({
       where: {
         contactId: contact.id,
         direction: "out",
-        sender: "auto",
+        sendStatus: { not: null },
         providerMessageId: null,
         body: ev.text,
         createdAt: { gte: new Date(Date.now() - 10 * 60 * 1000) },
       },
       orderBy: { createdAt: "desc" },
-      select: { id: true },
+      select: { id: true, sentById: true, sendStatus: true, createdAt: true },
     });
     if (pending) {
       if (ev.mid) {
+        // The echo is Meta saying it went out, which also settles a send whose
+        // own answer timed out.
         await prisma.igMessage
-          .update({ where: { id: pending.id }, data: { providerMessageId: ev.mid } })
+          .update({ where: { id: pending.id }, data: { providerMessageId: ev.mid, sendStatus: "sent", sendError: null } })
           .catch((e) => {
             if (!isUniqueViolation(e)) throw e;
           });
+        try {
+          await refreshDmThreadState(contact.id);
+          // A reply whose send timed out was never logged; this is the first we
+          // hear that it went. A younger row's own request is still running, and
+          // logs it itself (src/lib/ig/send.ts).
+          const timedOut = Date.now() - pending.createdAt.getTime() > DM_SEND_TIMEOUT_MS;
+          if (pending.sentById && pending.sendStatus === "sending" && timedOut && contact.leadId) {
+            await recordDmSent({ leadId: contact.leadId, actorId: pending.sentById, channel: ev.channel, mid: ev.mid });
+          }
+        } catch (e) {
+          logger.warn("ig_thread_state_failed", { message: e instanceof Error ? e.message : String(e) });
+        }
       }
       summary.duplicates++;
       return;
     }
   }
 
-  const occurredAt = ev.occurredAt ?? new Date();
+  const instant = await isInstantReply(contact.id, occurredAt);
   const stored = await prisma.igMessage.createMany({
     data: [
       {
         contactId: contact.id,
         direction: "out",
-        sender: "team",
+        sender: instant ? "auto" : "team",
         body: ev.text,
         attachmentType: ev.attachmentType,
+        ...(ev.attachments.length ? { attachments: ev.attachments } : {}),
         providerMessageId: ev.mid,
         occurredAt,
       },
@@ -568,6 +640,13 @@ async function ingestEcho(ev: IgEvent, batch: BatchContext): Promise<void> {
   summary.stored++;
   if (!contact.humanRepliedAt) {
     await prisma.igContact.updateMany({ where: { id: contact.id, humanRepliedAt: null }, data: { humanRepliedAt: occurredAt } });
+  }
+  // Answered outside DesGro is still answered: the inbox must not keep asking.
+  try {
+    await prisma.igContact.update({ where: { id: contact.id }, data: instant ? {} : { unreadCount: 0 } });
+    await refreshDmThreadState(contact.id);
+  } catch (e) {
+    logger.warn("ig_thread_state_failed", { message: e instanceof Error ? e.message : String(e) });
   }
 }
 

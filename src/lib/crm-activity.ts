@@ -29,6 +29,8 @@ export const CRM_ACTIVITY_TYPES = [
   "NOTE_DELETED",
   "EMAIL_SENT",
   "WHATSAPP_SENT",
+  // A reply sent from the CRM inbox on Instagram or Messenger.
+  "DM_SENT",
   "CALL_LOGGED",
   // A call Voxbay reported through its webhook (src/lib/voxbay-webhook-ingest.ts).
   // Its own type because CALL_LOGGED is the BDE's logged outcome and counts as

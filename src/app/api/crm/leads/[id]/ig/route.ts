@@ -15,7 +15,7 @@ const MESSAGE_LIMIT = 200;
 /**
  * GET /api/crm/leads/[id]/ig — the Instagram and Messenger DMs behind a lead.
  *
- * Read-only: replies happen in Business Suite or the Instagram app, not here.
+ * Read-only: replies are sent from the CRM inbox (/api/crm/dm).
  * Scoped like a WhatsApp thread rather than like the lead — the messages are
  * the candidate's own words — so oversight roles and the lead's consultant see
  * them, and nobody else (see canSeeLeadInstagram).

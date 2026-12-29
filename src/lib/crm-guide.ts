@@ -148,6 +148,13 @@ export type GuideChange = { date: string; section: string; title: string; detail
  */
 export const CRM_GUIDE_CHANGES: GuideChange[] = [
   {
+    date: "2026-12-29",
+    section: "inbox",
+    title: "Instagram and Messenger in the Inbox",
+    detail:
+      "The Inbox now holds Instagram and Messenger chats beside WhatsApp. Use the tabs at the top — **All**, **WhatsApp**, **Instagram**, **Messenger** — and answer from the same box; you no longer need Business Suite for a normal reply. Instagram and Messenger have no templates: more than 24 hours after the candidate's last message you can't reply from DesGro, so answer early, or call.",
+  },
+  {
     date: "2026-12-22",
     section: "inbox",
     title: "New WhatsApp numbers are asked for their details",
@@ -631,25 +638,28 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
     },
     {
       id: "inbox",
-      title: "Answer WhatsApp in the Inbox",
+      title: "Answer WhatsApp, Instagram and Messenger in the Inbox",
       group: "Your day",
       pages: ["/crm/inbox", "/crm/wa-replies"],
-      summary: `${where("/crm/inbox")} holds the WhatsApp chats on the company number for leads assigned to you. The badge counts chats waiting on a reply.`,
+      summary: `${where("/crm/inbox")} holds the WhatsApp, Instagram and Messenger chats of leads assigned to you. The badge counts chats waiting on a reply.`,
       blocks: [
         {
           kind: "steps",
           items: [
+            "The tabs at the top pick the channel: **All**, **WhatsApp**, **Instagram** or **Messenger**. The number under each is how many chats there need a reply.",
             "The Inbox opens on **Needs reply**: chats where the candidate wrote last. **Bot replied** holds chats nobody answered where an automated message went after theirs. **Mine**, **Unread** and **All** are the other views.",
             "Open a chat. The pill at the top is the reply window: green **…h …m left** means you can type freely; grey **Template only** means 24 hours have passed since the candidate's last message.",
             "Inside the window, type your reply and press Enter (Shift+Enter for a new line) — or switch to **Template**.",
-            "Outside the window, pick an approved template under **Choose a template…**, fill each {{1}} box, check **This is what will be sent** and click **Send this message**.",
+            "Outside the window on **WhatsApp**, pick an approved template under **Choose a template…**, fill each {{1}} box, check **This is what will be sent** and click **Send this message**.",
+            "Outside the window on **Instagram** or **Messenger** (the pill says **Window closed**) there are no templates: reply in Business Suite, or call the candidate.",
             "Use the right-hand panel to update the lead without leaving the chat: stage, status, service, quality, and **+ Add task**. Select text in a message to use it as the name, country or destination.",
           ],
         },
         {
           kind: "tips",
           items: [
-            "Every reply you send is logged on the lead's timeline as a WhatsApp contact by you, so it counts for your response time and stops the uncontacted alarm.",
+            "Every WhatsApp reply you send is logged on the lead's timeline as a WhatsApp contact by you, so it counts for your response time and stops the uncontacted alarm.",
+            "Instagram and Messenger replies are logged on the timeline too, but don't count as a WhatsApp or a call: they don't add to your contact figures or response time, and don't stop the uncontacted alarm.",
             "**Close conversation** clears a finished chat from your list. It doesn't change the lead's stage, and the chat reopens by itself if the candidate writes again.",
             "When a number the CRM has never seen messages the company WhatsApp, a new lead is created by itself, named with the phone number and with source **WA API**. Add the candidate's name once you know it.",
           ],
@@ -912,7 +922,7 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
             ["Referral link", "The candidate's own link to share, the leads it has brought in, and their referral rewards."],
             [
               "Tabs",
-              "**Tasks**, **WhatsApp** (company-number chat), **Instagram** / **Messenger** (only for leads from an Instagram DM or a Facebook Messenger message — read-only, reply in Business Suite).",
+              "**Tasks**, **WhatsApp** (company-number chat), **Instagram** / **Messenger** (only for leads from an Instagram DM or a Facebook Messenger message — click **Open in Inbox** to reply).",
             ],
           ],
         },

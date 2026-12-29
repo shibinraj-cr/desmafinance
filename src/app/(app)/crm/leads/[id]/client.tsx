@@ -198,6 +198,7 @@ const ACTIVITY_ICON: Record<string, string> = {
   NOTE_DELETED: "delete",
   EMAIL_SENT: "mail",
   WHATSAPP_SENT: "chat",
+  DM_SENT: "chat",
   CALL_LOGGED: "call",
   VOXBAY_CALL: "phone_in_talk",
   PARTY_LINKED: "link",
@@ -3675,8 +3676,8 @@ type IgPanelContact = {
 };
 
 /**
- * The Instagram and Messenger DMs behind this lead — read-only. Replies happen
- * in Business Suite, from the business account.
+ * The Instagram and Messenger DMs behind this lead. Read here, answered in the
+ * CRM inbox.
  */
 function InstagramPanel({ leadId }: { leadId: string }) {
   const [contacts, setContacts] = useState<IgPanelContact[] | null>(null);
@@ -3723,10 +3724,16 @@ function InstagramPanel({ leadId }: { leadId: string }) {
                 {c.leadCreated ? "This lead was created from their DMs" : "Matched to this lead from their DMs"}
               </p>
             </div>
+            <div className="flex flex-wrap gap-sm">
+            <Link
+              href={`/crm/inbox?dm=${c.id}`}
+              className="h-9 px-md inline-flex items-center rounded-lg bg-primary text-on-primary text-label-sm font-semibold"
+            >
+              Open in Inbox
+            </Link>
             {c.username && (
               // The profile, not a DM link: ig.me/m/… would open a chat from
               // whatever account the BDE is signed into — usually their own.
-              // Replies go from the business account, in Business Suite.
               <a
                 href={`https://www.instagram.com/${encodeURIComponent(c.username)}/`}
                 target="_blank"
@@ -3736,6 +3743,7 @@ function InstagramPanel({ leadId }: { leadId: string }) {
                 View profile
               </a>
             )}
+            </div>
           </div>
           <IgThread>
             {c.messages.map((m) => {
@@ -3976,6 +3984,7 @@ const HISTORY_TYPES = [
   "NOTE_DELETED",
   "EMAIL_SENT",
   "WHATSAPP_SENT",
+  "DM_SENT",
   "CALL_LOGGED",
   "VOXBAY_CALL",
   "PARTY_LINKED",
