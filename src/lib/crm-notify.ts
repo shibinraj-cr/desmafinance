@@ -251,6 +251,63 @@ export async function notifyUnownedBroadcastReply(opts: {
   }
 }
 
+export const ROTATION_UNPLACED_KIND = "rotation_unplaced";
+
+/** One lead the round-robin could not give anyone, and why. */
+export type RotationUnplacedLead = {
+  leadId: string;
+  candidateName: string | null;
+  /** "unavailable": nobody in the round-robin could take it; "failed": the assignment itself went wrong. */
+  reason: "unavailable" | "failed";
+};
+
+/**
+ * Best-effort: tell the people who hand out leads (marketingAdminUserIds) that
+ * the round-robin could not place these leads, so a person assigns them. Never
+ * throws — the leads are already in the CRM, and a failed bell must not fail
+ * the sheet batch.
+ *
+ * Once per lead, ever: the recovery sweep retries an unplaced lead every five
+ * minutes, and without this each retry would ring the bell again.
+ */
+export async function notifyRotationUnplaced(leads: RotationUnplacedLead[]): Promise<void> {
+  try {
+    const byLead = new Map<string, RotationUnplacedLead>();
+    for (const l of leads) if (!byLead.has(l.leadId)) byLead.set(l.leadId, l);
+    if (byLead.size === 0) return;
+
+    const [admins, already] = await Promise.all([
+      marketingAdminUserIds(),
+      prisma.crmNotification.findMany({
+        where: { kind: ROTATION_UNPLACED_KIND, leadId: { in: [...byLead.keys()] } },
+        select: { leadId: true },
+      }),
+    ]);
+    for (const n of already) if (n.leadId) byLead.delete(n.leadId);
+    if (byLead.size === 0 || admins.length === 0) return;
+
+    await prisma.crmNotification.createMany({
+      data: [...byLead.values()].flatMap((l) => {
+        const name = l.candidateName?.trim() || "A lead";
+        const body =
+          l.reason === "unavailable"
+            ? `${name} — nobody in the round-robin is available. Assign a consultant.`
+            : `${name} — the round-robin couldn't assign this lead. Assign a consultant.`;
+        return admins.map((userId) => ({
+          userId,
+          kind: ROTATION_UNPLACED_KIND,
+          title: "Round-robin couldn't assign a Meta lead",
+          body,
+          linkUrl: `/crm/leads/${l.leadId}`,
+          leadId: l.leadId,
+        }));
+      }),
+    });
+  } catch (e) {
+    console.error("[crm-notify] failed to write round-robin unplaced notifications:", e);
+  }
+}
+
 /** The user's unread CRM-notification count. Best-effort — 0 on any error. */
 export async function countUnreadCrmNotifications(userId: string): Promise<number> {
   return prisma.crmNotification.count({ where: { userId, readAt: null } }).catch(() => 0);

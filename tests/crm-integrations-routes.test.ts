@@ -91,6 +91,42 @@ describe("POST /api/crm/integrations set_routes", () => {
     expect((await res.json()).error).toBe("duplicate_route");
   });
 
+  it("accepts a blank or missing tab as an all-tabs rule, next to named-tab rules", async () => {
+    const res = await POST(
+      req({
+        action: "set_routes",
+        routes: [
+          { source: "meta", campaign: "  ", assigneeUserId: "bde-sa" },
+          { source: "meta", campaign: TAB, assigneeUserId: "bde-sa" },
+          { source: "website", assigneeUserId: "bde-sa" },
+        ],
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(JSON.parse(settings.store.get(SHEET_LEADS_ROUTES_KEY)!)).toEqual([
+      { source: "meta", campaign: "", assigneeUserId: "bde-sa", serviceId: null },
+      { source: "meta", campaign: TAB, assigneeUserId: "bde-sa", serviceId: null },
+      { source: "website", campaign: "", assigneeUserId: "bde-sa", serviceId: null },
+    ]);
+  });
+
+  it("refuses two all-tabs rules for one source", async () => {
+    const res = await POST(
+      req({
+        action: "set_routes",
+        routes: [
+          { source: "website", campaign: "", assigneeUserId: "bde-sa" },
+          { source: "website", campaign: " ", assigneeUserId: "bde-sa" },
+        ],
+      }),
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toBe("duplicate_route");
+    expect(body.message).toContain("All tabs");
+    expect(settings.store.has(SHEET_LEADS_ROUTES_KEY)).toBe(false);
+  });
+
   it("refuses an unknown source or an inactive service", async () => {
     const bad1 = await POST(req({ action: "set_routes", routes: [{ source: "tiktok", campaign: "X", assigneeUserId: "bde-sa" }] }));
     expect((await bad1.json()).error).toBe("unknown_source");

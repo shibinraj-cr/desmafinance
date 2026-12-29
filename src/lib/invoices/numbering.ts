@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { advisoryLock } from "@/lib/db-lock";
 import { intoStem, runningNumber, sameInvoiceNumber, stemKey, stemOfNumber, stemVariants } from "./core";
 
 /**
@@ -12,9 +13,9 @@ import { intoStem, runningNumber, sameInvoiceNumber, stemKey, stemOfNumber, stem
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
-export async function advisoryLock(tx: Prisma.TransactionClient, key: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
-}
+// Lives in src/lib/db-lock.ts now that other modules lock too; re-exported so
+// the invoice and Partner Commission callers keep importing it from here.
+export { advisoryLock };
 
 /** Serialise everyone numbering inside one series (any year style), until the transaction ends. */
 export async function lockInvoiceStem(tx: Prisma.TransactionClient, stem: string): Promise<void> {

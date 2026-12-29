@@ -138,7 +138,8 @@ export const GET = withApiHandler(async (req: Request) => {
 // POST /api/crm/integrations — generate (or set) the webhook secret (admin).
 const RouteSchema = z.object({
   source: z.string().trim().min(1).max(40),
-  campaign: z.string().trim().min(1).max(200),
+  /** Blank = every tab of the source. */
+  campaign: z.string().trim().max(200).default(""),
   assigneeUserId: z.string().trim().min(1).max(64),
   serviceId: z.string().trim().min(1).max(64).nullable().optional(),
 });
@@ -165,7 +166,12 @@ async function validateRoutes(input: z.infer<typeof RouteSchema>[]): Promise<She
   return input.map((r) => {
     if (!SHEET_SOURCES[r.source]) throw badRequest(`Unknown source "${r.source}"`, "unknown_source");
     const key = r.source + "|" + campaignKey(r.campaign);
-    if (seen.has(key)) throw badRequest(`Tab "${r.campaign}" has two rules — keep one`, "duplicate_route");
+    if (seen.has(key)) {
+      throw badRequest(
+        r.campaign ? `Tab "${r.campaign}" has two rules — keep one` : `${r.source} has two "All tabs" rules — keep one`,
+        "duplicate_route",
+      );
+    }
     seen.add(key);
     if (!bdeIds.has(r.assigneeUserId)) {
       throw badRequest("Leads can only go to an active L1/L2 consultant on the Team Roster", "invalid_assignee");

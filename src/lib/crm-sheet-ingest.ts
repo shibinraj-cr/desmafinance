@@ -14,7 +14,17 @@ import { normalizePhone, emailKeyOf, computeDedupeKey, phoneMatchKeys } from "./
 import { resolveDefaultStatus } from "./crm-leads";
 import { getSheetLeadsDateFloor } from "./app-settings";
 import { qualificationFromForm } from "./crm-form-qualification";
-import { applySheetRoute, findSheetRoute, getSheetRoutes, type RouteOutcome, type SheetRoute } from "./crm-sheet-routes";
+import { applySheetRoute, findSheetRoute, getSheetRoutesOrNull, type RouteOutcome, type SheetRoute } from "./crm-sheet-routes";
+import {
+  applyRotation,
+  getSheetRotation,
+  isTabExcluded,
+  INLINE_ROTATION_BUDGET_MS,
+  INLINE_ROTATION_MAX_PICKS,
+  META_ROTATION_SOURCE,
+  type RotationConfig,
+  type RotationOutcome,
+} from "./crm-sheet-rotation";
 import {
   recordReInquiry,
   resolveReInquiryContext,
@@ -206,6 +216,8 @@ export type IngestResult = {
   errorRows: number;
   /** Present when the tab has an auto-assign rule — what the rule did. See crm-sheet-routes.ts. */
   routing?: RouteOutcome;
+  /** Present when the round-robin handled the batch — what it did. See crm-sheet-rotation.ts. */
+  rotation?: RotationOutcome;
 };
 
 /**
@@ -213,7 +225,8 @@ export type IngestResult = {
  * email OR phone → create unassigned leads (source-stamped, original date
  * preserved) → write a timeline entry each. Idempotent via Lead.externalKey.
  * When the tab has an auto-assign rule, the leads it touched then go to the
- * rule's consultant (see applySheetRoute).
+ * rule's consultant (see applySheetRoute). A Meta tab without one goes to the
+ * round-robin instead, when that is on (see applyRotation).
  */
 export async function ingestSheetLeads(opts: {
   sourceKey: string;
@@ -223,6 +236,8 @@ export async function ingestSheetLeads(opts: {
   dateFloor?: Date | null;
   /** Overrides the stored tab rules; omit to read them from settings. */
   routes?: SheetRoute[];
+  /** Overrides the stored round-robin config (null = none); omit to read it from settings. */
+  rotation?: RotationConfig | null;
 }): Promise<IngestResult> {
   const config = SHEET_SOURCES[opts.sourceKey];
   if (!config) throw badRequest(`Unknown source "${opts.sourceKey}"`, "unknown_source");
@@ -391,6 +406,8 @@ export async function ingestSheetLeads(opts: {
   const createdIds: string[] = [];
   const createdByEmail = new Map<string, string>();
   const createdByPhone = new Map<string, string>();
+  // The row's own date (the ingest stamps it as createdAt), for the round-robin's backlog check.
+  const createdAtById = new Map<string, Date | null>();
   if (toCreate.length > 0) {
     const batch = await prisma.leadImportBatch.create({
       data: {
@@ -413,7 +430,9 @@ export async function ingestSheetLeads(opts: {
 
     const created = await prisma.lead.findMany({
       where: { importBatchId: batch.id },
-      select: { id: true, emailKey: true, phoneE164: true },
+      select: { id: true, emailKey: true, phoneE164: true, createdAt: true },
+      // Oldest enquiry first: the round-robin hands these out in this order.
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
     if (created.length) {
       await prisma.leadActivity.createMany({
@@ -422,10 +441,42 @@ export async function ingestSheetLeads(opts: {
     }
     for (const l of created) {
       createdIds.push(l.id);
+      createdAtById.set(l.id, l.createdAt ?? null);
       if (l.emailKey && !createdByEmail.has(l.emailKey)) createdByEmail.set(l.emailKey, l.id);
       if (l.phoneE164 && !createdByPhone.has(l.phoneE164)) createdByPhone.set(l.phoneE164, l.id);
     }
     await prisma.leadImportBatch.update({ where: { id: batch.id }, data: { insertedRows: inserted } });
+  }
+
+  // Who hands this batch out: the tab's own rule, else (Meta only) the
+  // round-robin. Rules are read once, tri-state — null means they couldn't be
+  // read, and then the round-robin sits the batch out rather than risk handing
+  // a specialist tab's leads to the general consultants. The rule lookup itself
+  // treats null as "no rules", exactly as before.
+  const routes = opts.routes !== undefined ? opts.routes : await getSheetRoutesOrNull();
+  const route = findSheetRoute(routes ?? [], config.key, opts.campaign);
+  let rotation: RotationOutcome | undefined;
+  if (!route && routes !== null && config.key === META_ROTATION_SOURCE) {
+    const rot = opts.rotation !== undefined ? opts.rotation : await getSheetRotation(config.key).catch(() => null);
+    if (rot?.enabled && !isTabExcluded(rot, opts.campaign)) {
+      // BEFORE the re-enquiries are folded, so the fold sees the new owner: the
+      // high-priority re-enquiry task goes to the consultant just given the
+      // lead, the bell reads "Your lead enquired again", and the supervisor's
+      // digest doesn't call it unassigned. Within-batch repeats fold onto a
+      // lead created (and so already placed) above. Never throws.
+      rotation = await applyRotation({
+        source: config.key,
+        tabLabel: opts.campaign,
+        config: rot,
+        targets: [
+          ...createdIds.map((leadId) => ({ leadId, occurredAt: createdAtById.get(leadId) ?? null, kind: "new" as const })),
+          ...reInquiriesExisting.map((r) => ({ leadId: r.leadId, occurredAt: r.occurredAt, kind: "reinquiry" as const })),
+        ],
+        now: new Date(),
+        budgetMs: INLINE_ROTATION_BUDGET_MS,
+        maxPicks: INLINE_ROTATION_MAX_PICKS,
+      });
+    }
   }
 
   // Fold the re-inquiries onto their canonical leads.
@@ -452,7 +503,6 @@ export async function ingestSheetLeads(opts: {
   // stage. applySheetRoute never throws — a throw here would fail the batch and
   // stall the tab.
   let routing: RouteOutcome | undefined;
-  const route = findSheetRoute(opts.routes ?? (await getSheetRoutes()), config.key, opts.campaign);
   if (route) {
     const stageBefore = new Map<string, string>();
     for (const o of outcomes) if (!stageBefore.has(o.leadId)) stageBefore.set(o.leadId, o.fromStatusCode);
@@ -463,6 +513,7 @@ export async function ingestSheetLeads(opts: {
         ...reInquiriesExisting.map((r) => ({ leadId: r.leadId, fromStatusCode: stageBefore.get(r.leadId) ?? null })),
       ],
       opts.campaign,
+      config.label,
     );
   }
 
@@ -476,5 +527,6 @@ export async function ingestSheetLeads(opts: {
     skippedBeforeFloor,
     errorRows,
     ...(routing ? { routing } : {}),
+    ...(rotation ? { rotation } : {}),
   };
 }
