@@ -1243,6 +1243,7 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
         {
           kind: "tips",
           items: [
+            "It runs for **L2** consultants only, once the Marketing Admin has turned it on for them, and so does the automatic WhatsApp intro when a lead is assigned. L1 and inactive consultants are never included.",
             "You see only your own candidates, next to the team's numbers. Admins and the Marketing Admin see every consultant.",
             "**CRM says contacted** means the candidate answered Not contacted, but a call, WhatsApp or email was logged on the lead before that. Check that you reached the right number.",
             "The best way to score well: contact every new lead the same day, and log every call.",

@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { getLeadPulseAccess } from "@/lib/lead-pulse-rbac";
+import { introDecision, parseLeadCheckDecision } from "@/lib/crm-lead-check";
+import { isAutomationApprover } from "@/lib/crm-consultant-automations";
 import { TeamRosterEditor, AddBdeButton } from "./client";
 
 export const dynamic = "force-dynamic";
@@ -28,10 +30,10 @@ export default async function TeamRosterPage() {
     );
   }
 
-  const [roles, allUsers, regions] = await Promise.all([
+  const [roles, allUsers, regions, decidesAutomations] = await Promise.all([
     prisma.leadPulseRole.findMany({
       orderBy: [{ role: "asc" }, { displayName: "asc" }],
-      include: { user: { select: { id: true, username: true, email: true } } },
+      include: { user: { select: { id: true, username: true, email: true, isActive: true } } },
     }),
     prisma.user.findMany({
       orderBy: [{ username: "asc" }],
@@ -42,6 +44,7 @@ export default async function TeamRosterPage() {
       orderBy: { label: "asc" },
       select: { code: true, label: true },
     }),
+    isAutomationApprover(userId, perms),
   ]);
 
   // Pre-compute "users without a Lead Pulse role" so the Add BDE picker only
@@ -62,7 +65,7 @@ export default async function TeamRosterPage() {
             {assignable.length} unassigned DESGRO user{assignable.length === 1 ? "" : "s"}
           </p>
         </div>
-        <AddBdeButton assignableUsers={assignable} regions={regions} />
+        <AddBdeButton assignableUsers={assignable} regions={regions} decidesAutomations={decidesAutomations} />
       </header>
 
       <TeamRosterEditor
@@ -77,6 +80,9 @@ export default async function TeamRosterPage() {
           regionFocus: r.regionFocus,
           active: r.active,
           sendAssignIntro: r.sendAssignIntro,
+          loginActive: r.user.isActive,
+          intro: introDecision(r),
+          leadCheck: parseLeadCheckDecision(r.leadCheck),
         }))}
         regions={regions}
       />

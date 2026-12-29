@@ -50,7 +50,7 @@ function assignment(patch: Record<string, unknown> = {}) {
       status: { kind: "active", parked: false },
       service: { isStudyAbroad: false },
     },
-    user: { isActive: true, username: "arya", leadPulseRole: { role: "l2", active: true, displayName: "Arya M" } },
+    user: { isActive: true, username: "arya", leadPulseRole: { role: "l2", active: true, displayName: "Arya M", leadCheck: "on", leadCheckDecidedAt: null } },
     ...patch,
   };
 }
@@ -102,7 +102,26 @@ describe("runLeadCheckSweep", () => {
       endedAt: null,
       checkin: null,
       assignedAt: { gte: since, lte: new Date(now.getTime() - 24 * H) },
+      // L2 only, active in both places, and turned on by the Marketing Admin.
+      user: { isActive: true, leadPulseRole: { is: { role: "l2", active: true, leadCheck: "on" } } },
     });
+  });
+
+  it("doesn't dig up months of old assignments when a consultant is turned back on", async () => {
+    settings.values.lead_check_since = "2026-06-01T00:00:00.000Z";
+    await runLeadCheckSweep(now);
+    const { gte, lte } = db.crmLeadAssignment.findMany.mock.calls[0][0].where.assignedAt;
+    expect((lte.getTime() - gte.getTime()) / H).toBe(48 + 7 * 24);
+  });
+
+  it("asks only about leads falling due after the consultant was turned on", async () => {
+    const turnedOn = (at: Date) => ({ ...assignment().user, leadPulseRole: { ...assignment().user.leadPulseRole, leadCheckDecidedAt: at } });
+    db.crmLeadAssignment.findMany.mockResolvedValue([assignment({ user: turnedOn(new Date(now.getTime() - 2 * H)) })]);
+    expect(await runLeadCheckSweep(now)).toMatchObject({ sent: 1, skipped: 0 }); // due an hour ago
+    vi.clearAllMocks();
+    db.crmLeadAssignment.findMany.mockResolvedValue([assignment({ user: turnedOn(now) })]);
+    expect(await runLeadCheckSweep(now)).toMatchObject({ sent: 0, skipped: 1 });
+    expect(sendWaMessage).not.toHaveBeenCalled();
   });
 
   it("claims the row, sends the template with button payloads, and records it", async () => {
@@ -209,7 +228,7 @@ describe("handleLeadCheckinReply", () => {
     answer: null,
     assignment: { firstContactedAt: new Date(now.getTime() - 20 * H) },
     lead: { candidateName: "Anu Joseph" },
-    user: { isActive: true, username: "arya", leadPulseRole: { displayName: "Arya M" } },
+    user: { isActive: true, username: "arya", leadPulseRole: { displayName: "Arya M", active: true } },
     ...patch,
   });
 
@@ -259,6 +278,20 @@ describe("handleLeadCheckinReply", () => {
     await handleLeadCheckinReply({ conversationId: "conv1", msg, now });
     const data = db.crmNotification.createMany.mock.calls[0][0].data;
     expect(data.map((d: { userId: string }) => d.userId)).toEqual(["bde1"]);
+    expect(db.crmTask.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["login", { isActive: false, username: "arya", leadPulseRole: { displayName: "Arya M", active: true } }],
+    ["roster entry", { isActive: true, username: "arya", leadPulseRole: { displayName: "Arya M", active: false } }],
+  ])("tells the managers instead when the consultant's %s has been switched off since", async (_what, user) => {
+    db.crmLeadCheckin.findUnique.mockResolvedValue(checkin({ userId: "bde9", user }));
+    const msg = tap({ body: "Yes, need more info", buttonPayload: "lhc:ck1:need_info" });
+    await handleLeadCheckinReply({ conversationId: "conv1", msg, now });
+    const data = db.crmNotification.createMany.mock.calls[0][0].data;
+    expect(data.map((d: { userId: string }) => d.userId).sort()).toEqual(["adm1", "bde1", "ma1"]); // bde1 is a Marketing Admin here
+    expect(sendWaMessage.mock.calls[0][0].body).not.toMatch(/Arya/);
+    await handleLeadCheckinReply({ conversationId: "conv1", msg: tap(), now });
     expect(db.crmTask.create).not.toHaveBeenCalled();
   });
 

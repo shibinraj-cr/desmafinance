@@ -266,6 +266,30 @@ async function leadOptedOut(leadId: string): Promise<boolean> {
   return lead.phoneE164 ? isPhoneOptedOut(lead.phoneE164).catch(() => false) : false;
 }
 
+/** The consultant half of `leadAssignedSkipReason`, read fresh for a queued intro. */
+async function consultantSkipReason(userId: string): Promise<string | null> {
+  const role = await prisma.leadPulseRole.findUnique({
+    where: { userId },
+    select: {
+      role: true,
+      active: true,
+      displayName: true,
+      sendAssignIntro: true,
+      assignIntroPending: true,
+      user: { select: { isActive: true } },
+    },
+  });
+  if (!role) return "this consultant is no longer on the Team Roster";
+  return leadAssignedSkipReason({
+    isStudyAbroad: false,
+    assigneeRole: role.role,
+    assigneeActive: role.active && role.user.isActive,
+    assigneeIntroPending: role.assignIntroPending,
+    assigneeIntroEnabled: role.sendAssignIntro,
+    agentDisplayName: role.displayName,
+  });
+}
+
 /**
  * Did the details auto-ask message this candidate in the last day, and is it
  * still waiting on (or answering) her? Best-effort: an error never blocks the intro.
@@ -306,6 +330,10 @@ export function leadAssignedSkipReason(opts: {
   assigneeRole: string | null | undefined;
   /** `LeadPulseRole.sendAssignIntro`; only an explicit false skips. */
   assigneeIntroEnabled: boolean | null | undefined;
+  /** `LeadPulseRole.assignIntroPending`: the Marketing Admin hasn't said yes or no for this person. */
+  assigneeIntroPending: boolean;
+  /** On the roster and able to sign in. */
+  assigneeActive: boolean;
   agentDisplayName: string | null | undefined;
 }): string | null {
   if (opts.candidateOptedOut) {
@@ -322,6 +350,12 @@ export function leadAssignedSkipReason(opts: {
   }
   if (isIntroExcludedRole(opts.assigneeRole)) {
     return "the lead is assigned to an L1 BDE, and the automated intro only goes out for L2 consultants";
+  }
+  if (!opts.assigneeActive) {
+    return "this consultant is not active";
+  }
+  if (opts.assigneeIntroPending) {
+    return "the Marketing Admin hasn't yet decided whether the automated WhatsApp intro goes out for this consultant";
   }
   if (opts.assigneeIntroEnabled === false) {
     return "the automated WhatsApp intro is switched off for this consultant on the Team Roster";
@@ -833,6 +867,19 @@ export async function attemptDelivery(deliveryId: string): Promise<boolean> {
     }
   }
 
+  // So is the consultant: by the time a retry (or a re-send by hand) goes out they
+  // may have left, or the intro may have been turned off for them.
+  if (row.event === LEAD_ASSIGNED_EVENT && row.assigneeUserId) {
+    const reason = await consultantSkipReason(row.assigneeUserId);
+    if (reason) {
+      await prisma.crmWebhookDelivery.update({
+        where: { id: row.id },
+        data: { status: "failed", nextAttemptAt: null, responseBody: `Not sent — ${reason}.` },
+      });
+      return false;
+    }
+  }
+
   // Cut-over path: the assignment intro only, gated by its own switch (see
   // `isLeadAssignedCloudEnabled`) so this can go live without touching
   // study-abroad, the re-marketing drip, or the broader wa_provider cutover.
@@ -952,6 +999,9 @@ export async function enqueueLeadAssignedWebhook(opts: {
    * Roster row has the intro switched off. See `leadAssignedSkipReason`.
    */
   assigneeIntroEnabled: boolean | null | undefined;
+  /** See `leadAssignedSkipReason`. */
+  assigneeIntroPending: boolean;
+  assigneeActive: boolean;
 }): Promise<void> {
   try {
     const skipReason = leadAssignedSkipReason({

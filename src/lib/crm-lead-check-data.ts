@@ -18,6 +18,7 @@ import { recordLeadActivity } from "./crm-activity";
 import { marketingAdminUserIds } from "./crm-notify";
 import {
   CHECKIN_ANSWER_LABEL,
+  CHECKIN_STALE_AFTER_MS,
   LEAD_CHECK_SETTING_KEYS,
   LEAD_CHECK_SINCE_KEY,
   answerFromText,
@@ -27,6 +28,7 @@ import {
   fillThanks,
   isCrmMismatch,
   parseCheckinPayload,
+  parseLeadCheckDecision,
   TEST_CANDIDATE_NAME,
   testCheckinId,
   testCheckinSender,
@@ -34,6 +36,7 @@ import {
   type CheckinAnswer,
   type LeadCheckConfig,
 } from "./crm-lead-check";
+import { LEAD_CHECK_CONSULTANT_WHERE } from "./crm-consultant-automations";
 import type { WaInboundMessage } from "./wa/inbound";
 import { getWaProvider } from "./wa/registry";
 import { findOrCreateConversationForLead } from "./wa/mirror";
@@ -45,6 +48,7 @@ import { renderTemplatePreview } from "./wa/cloud-provider";
 const SEND_BATCH = 40;
 /** Candidates read per sweep — more than SEND_BATCH, since quiet-hours rows are read and passed over. */
 const SCAN_BATCH = 300;
+const SCAN_BACK_MS = CHECKIN_STALE_AFTER_MS + 7 * 24 * 3_600_000;
 /** How long after the send a tap without our payload can still be matched by thread. */
 const ANSWER_WINDOW_MS = 7 * 86_400_000;
 const CALL_TASK_DUE_MS = 60 * 60_000;
@@ -103,7 +107,15 @@ export async function runLeadCheckSweep(now: Date = new Date()): Promise<SweepSu
 
   const dueBefore = new Date(now.getTime() - cfg.delayHours * 3_600_000);
   const rows = await prisma.crmLeadAssignment.findMany({
-    where: { endedAt: null, checkin: null, assignedAt: { gte: cfg.since, lte: dueBefore } },
+    where: {
+      endedAt: null,
+      checkin: null,
+      // Bounded, so turning a consultant back on after months doesn't fill the
+      // batch with old assignments that can't be sent. A week past the stale
+      // limit, so leads missed in an outage still get a "not sent" row.
+      assignedAt: { gte: new Date(Math.max(cfg.since.getTime(), dueBefore.getTime() - SCAN_BACK_MS)), lte: dueBefore },
+      user: LEAD_CHECK_CONSULTANT_WHERE,
+    },
     orderBy: { assignedAt: "asc" },
     take: SCAN_BATCH,
     select: {
@@ -125,7 +137,9 @@ export async function runLeadCheckSweep(now: Date = new Date()): Promise<SweepSu
         select: {
           isActive: true,
           username: true,
-          leadPulseRole: { select: { role: true, active: true, displayName: true } },
+          leadPulseRole: {
+            select: { role: true, active: true, displayName: true, leadCheck: true, leadCheckDecidedAt: true },
+          },
         },
       },
     },
@@ -149,6 +163,8 @@ export async function runLeadCheckSweep(now: Date = new Date()): Promise<SweepSu
         bdeUserActive: row.user.isActive,
         bdeRosterActive: row.user.leadPulseRole?.active ?? null,
         bdeRosterRole: row.user.leadPulseRole?.role ?? null,
+        bdeDecision: parseLeadCheckDecision(row.user.leadPulseRole?.leadCheck),
+        bdeDecidedAt: row.user.leadPulseRole?.leadCheckDecidedAt ?? null,
       },
       now,
       cfg.delayHours,
@@ -374,7 +390,7 @@ export async function handleLeadCheckinReply(input: {
     answer: true,
     assignment: { select: { firstContactedAt: true } },
     lead: { select: { candidateName: true } },
-    user: { select: { isActive: true, username: true, leadPulseRole: { select: { displayName: true } } } },
+    user: { select: { isActive: true, username: true, leadPulseRole: { select: { displayName: true, active: true } } } },
   } as const;
 
   const parsed = parseCheckinPayload(msg.buttonPayload);
@@ -416,6 +432,7 @@ export async function handleLeadCheckinReply(input: {
   if (won.count === 0) return true; // a redelivery raced us and already recorded it
 
   const consultant = displayName(checkin.user);
+  const ownerActive = checkin.user.isActive && !!checkin.user.leadPulseRole?.active;
   const candidateName = checkin.lead.candidateName;
   const mismatch = isCrmMismatch(answer, crmContacted);
   await recordLeadActivity({
@@ -432,7 +449,8 @@ export async function handleLeadCheckinReply(input: {
   await sendWaMessage({
     conversationId: input.conversationId,
     sentById: null,
-    body: fillThanks(cfg.thanks[answer], { candidateName, consultantName: consultant }),
+    // Never promise a call from someone who has since left: "your consultant" instead.
+    body: fillThanks(cfg.thanks[answer], { candidateName, consultantName: ownerActive ? consultant : null }),
     recordActivity: false,
   })
     .then((r) => {
@@ -444,7 +462,7 @@ export async function handleLeadCheckinReply(input: {
     checkinId: checkin.id,
     leadId: checkin.leadId,
     ownerId: checkin.userId,
-    ownerActive: checkin.user.isActive,
+    ownerActive,
     answer,
     candidateName,
     consultant,
@@ -490,8 +508,9 @@ async function raiseAlerts(opts: {
   if (opts.ownerActive) data.push({ userId: opts.ownerId, ...alertFor(true), linkUrl, leadId: opts.leadId });
 
   // "Not contacted" is a service failure the people who hand out leads must see;
-  // "need more info" is the consultant's own follow-up.
-  if (opts.answer === "not_contacted") {
+  // "need more info" is the consultant's own follow-up — unless they have left,
+  // when nobody else would hear about it.
+  if (opts.answer === "not_contacted" || !opts.ownerActive) {
     const oversight = new Set([...(await marketingAdminUserIds()), ...(await adminUserIds())]);
     oversight.delete(opts.ownerId);
     const alert = alertFor(false);
