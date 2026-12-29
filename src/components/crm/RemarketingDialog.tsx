@@ -44,13 +44,13 @@ export function RemarketingDialog({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={blocked ? "Not ready for Re-marketing" : "Why Re-marketing?"}
+        aria-label={blocked ? "Not ready to move yet" : "Why are you moving this lead?"}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-surface-container-lowest border border-outline-variant rounded-xl shadow-lg p-lg space-y-md"
       >
-        <h3 className="text-h3 text-on-surface">{blocked ? "Not ready for Re-marketing" : "Why Re-marketing?"}</h3>
+        <h3 className="text-h3 text-on-surface">{blocked ? "Not ready to move yet" : "Why are you moving this lead?"}</h3>
         {blocked ? (
-          <p className="text-body-md text-on-surface">{ask.message}</p>
+          <p className="whitespace-pre-line text-body-md text-on-surface">{ask.message}</p>
         ) : (
           <label className="block space-y-xs">
             <span className="text-label-sm text-on-surface-variant">

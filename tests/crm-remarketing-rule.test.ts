@@ -104,7 +104,7 @@ describe("PATCH /api/crm/leads/[id]", () => {
     const r = await move(RM, { lead: { assignedAt: ago(5) }, events: [wa(1, "wa_me")], note: reason });
     expect(r.status).toBe(422);
     expect(r.body.error).toBe("remarketing_not_ready");
-    expect(r.body.message).toContain("16 to go");
+    expect(r.body.message).toContain("16 more days with you (5 of 21 so far)");
     expect(db.lead.update).not.toHaveBeenCalled();
     expect(activity).not.toHaveBeenCalled();
   });

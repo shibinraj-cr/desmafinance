@@ -95,25 +95,25 @@ export function remarketingReadiness(
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/** What is still missing, in the consultant's words. */
+/** What is still missing, in the consultant's words. One point per line. */
 export function remarketingNotReadyMessage(r: RemarketingReadiness, stageLabel: string): string {
-  const missing: string[] = [];
+  const lines = [`This lead can't move to ${stageLabel} yet. Still needed:`];
   if (r.days < REMARKETING_MIN_DAYS) {
-    missing.push(
-      `it has been with you ${plural(r.days, "day")}; it needs ${REMARKETING_MIN_DAYS} (${REMARKETING_MIN_DAYS - r.days} to go)`,
-    );
+    lines.push(`• ${plural(REMARKETING_MIN_DAYS - r.days, "more day")} with you (${r.days} of ${REMARKETING_MIN_DAYS} so far)`);
   }
   if (r.attemptDays < REMARKETING_MIN_ATTEMPT_DAYS) {
-    missing.push(`you have contact attempts on ${plural(r.attemptDays, "day")}; it needs ${REMARKETING_MIN_ATTEMPT_DAYS} different days`);
+    lines.push(`• Contact attempts on ${REMARKETING_MIN_ATTEMPT_DAYS} different days (${r.attemptDays} so far)`);
   }
   if (r.callDays < REMARKETING_MIN_CALL_DAYS) {
-    missing.push(`you have calls on ${plural(r.callDays, "day")}; it needs ${REMARKETING_MIN_CALL_DAYS} different days`);
+    lines.push(`• Calls on ${REMARKETING_MIN_CALL_DAYS} different days (${r.callDays} so far)`);
   }
-  return (
-    `This lead can't move to ${stageLabel} yet: ${missing.join("; ")}. ` +
-    "Log every call with Log call. Opening a WhatsApp chat doesn't count, because the CRM can't see whether a message was sent. " +
-    "If the candidate refused, isn't eligible or the number is wrong, close the lead with the right stage instead."
+  lines.push(
+    "",
+    "Log each call with the Call button. Opening a WhatsApp chat doesn't count, because the CRM can't see whether a message was sent.",
+    "",
+    "Refused, not eligible or wrong number? Close the lead with the right stage instead.",
   );
+  return lines.join("\n");
 }
 
 export const REMARKETING_NOTE_MESSAGE =
