@@ -3,18 +3,25 @@
 // sheet ingest applies them to each batch it takes in.
 //
 // A rule names ONE tab exactly (the tab name is what the Apps Script sends as
-// `campaign`). Matching ignores case and runs of whitespace, because Meta's tab
-// names carry stray double spaces that nobody types back faithfully.
+// `campaign`), or no tab at all: a rule with a blank tab covers EVERY tab of
+// its source ("all Meta leads go to X"). A rule for a named tab wins over the
+// source's all-tabs rule. Matching ignores case and runs of whitespace, because
+// Meta's tab names carry stray double spaces that nobody types back faithfully.
 import { prisma } from "./prisma";
 import { getSetting, SHEET_LEADS_ROUTES_KEY } from "./app-settings";
 import { assignLeadTo } from "./crm-assign";
 import { recordLeadActivity } from "./crm-activity";
+import { notifyAutoAssignBlocked } from "./crm-notify";
+import { CONSULTANT_ACTIVE_SELECT, isInactiveConsultant } from "./crm-consultant-active";
 import { logger } from "./logger";
 
 export type SheetRoute = {
   /** SHEET_SOURCES key the rule applies to ("meta", "website"). */
   source: string;
-  /** The tab name, as the admin entered it. Compared via `campaignKey`. */
+  /**
+   * The tab name, as the admin entered it, compared via `campaignKey`.
+   * "" = every tab of the source (see isAllTabsRoute).
+   */
   campaign: string;
   /** Consultant (active L1/L2) who receives the tab's leads. */
   assigneeUserId: string;
@@ -27,6 +34,11 @@ export const MAX_SHEET_ROUTES = 50;
 /** The comparable form of a tab name: trimmed, single-spaced, lower-case. */
 export function campaignKey(name: string): string {
   return name.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** A rule with no tab: it takes every lead from its source that no named-tab rule takes. */
+export function isAllTabsRoute(route: Pick<SheetRoute, "campaign">): boolean {
+  return campaignKey(route.campaign) === "";
 }
 
 function str(v: unknown): string | null {
@@ -54,9 +66,10 @@ export function parseSheetRoutes(raw: string | null | undefined): SheetRoute[] {
     if (!item || typeof item !== "object") continue;
     const r = item as Record<string, unknown>;
     const source = str(r.source);
-    const campaign = str(r.campaign);
+    // A blank tab is a real rule (all tabs); a missing or non-text one is damage.
+    const campaign = typeof r.campaign === "string" ? r.campaign.trim() : null;
     const assigneeUserId = str(r.assigneeUserId);
-    if (!source || !campaign || !assigneeUserId) continue;
+    if (!source || campaign === null || !assigneeUserId) continue;
     const key = source + "|" + campaignKey(campaign);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -65,15 +78,38 @@ export function parseSheetRoutes(raw: string | null | undefined): SheetRoute[] {
   return out;
 }
 
-/** The rule for this source + tab, or null when the tab isn't routed. */
+/**
+ * The rule for this source + tab: the tab's own rule if it has one, else the
+ * source's all-tabs rule, else null (the tab isn't routed).
+ */
 export function findSheetRoute(routes: SheetRoute[], source: string, campaign: string): SheetRoute | null {
   const key = campaignKey(campaign);
-  return routes.find((r) => r.source === source && campaignKey(r.campaign) === key) ?? null;
+  const own = key ? routes.find((r) => r.source === source && campaignKey(r.campaign) === key) : undefined;
+  return own ?? routes.find((r) => r.source === source && isAllTabsRoute(r)) ?? null;
 }
 
 export async function getSheetRoutes(): Promise<SheetRoute[]> {
   const raw = await getSetting(SHEET_LEADS_ROUTES_KEY).catch(() => null);
   return parseSheetRoutes(raw);
+}
+
+/**
+ * The stored rules, or null when they could not be READ (a DB blip) — as
+ * opposed to `[]`, which means "there are no rules".
+ *
+ * `getSheetRoutes` folds the two together, which is right for the rules
+ * themselves: an unreadable rule set just leaves the batch unassigned, as it
+ * was before rules existed. The round-robin needs the difference, because it
+ * hands out every Meta tab WITHOUT a rule — and if it cannot tell which tabs
+ * have one, it would give a specialist tab's leads to the general consultants.
+ * So on null the round-robin sits that batch out (crm-sheet-ingest.ts).
+ */
+export async function getSheetRoutesOrNull(): Promise<SheetRoute[] | null> {
+  try {
+    return parseSheetRoutes(await getSetting(SHEET_LEADS_ROUTES_KEY));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -162,8 +198,17 @@ export type RouteOutcome = {
  *
  * Never throws: a failure is logged and counted, and the lead simply stays
  * where it was, which is where it would have been without the rule.
+ *
+ * A rule whose consultant is inactive hands out nothing: the leads it would have
+ * moved count as failed, and the Marketing Admin is told once for the tab.
  */
-export async function applySheetRoute(route: SheetRoute, targets: RouteTarget[], tabLabel: string): Promise<RouteOutcome> {
+export async function applySheetRoute(
+  route: SheetRoute,
+  targets: RouteTarget[],
+  tabLabel: string,
+  /** The source's display name ("Meta"), for an all-tabs rule's timeline text. */
+  sourceLabel?: string,
+): Promise<RouteOutcome> {
   const outcome: RouteOutcome = { assigned: 0, takenOver: 0, leftWithOwner: 0, failed: 0 };
   // One decision per lead; the first mention wins, since a later row for the
   // same lead would see the stage the first row's re-enquiry already changed.
@@ -180,6 +225,7 @@ export async function applySheetRoute(route: SheetRoute, targets: RouteTarget[],
   }[];
   let serviceName: string | null = null;
   let studyAbroadRule = false;
+  let consultantInactive = false;
   try {
     leads = await prisma.lead.findMany({
       where: { id: { in: ids } },
@@ -195,12 +241,17 @@ export async function applySheetRoute(route: SheetRoute, targets: RouteTarget[],
       serviceName = svc?.name ?? null;
       studyAbroadRule = !!svc?.isStudyAbroad;
     }
+    consultantInactive = isInactiveConsultant(
+      await prisma.user.findUnique({ where: { id: route.assigneeUserId }, select: CONSULTANT_ACTIVE_SELECT }),
+    );
   } catch (e) {
     logger.warn("sheet_route_lookup_failed", { campaign: tabLabel, message: e instanceof Error ? e.message : String(e) });
     return { ...outcome, failed: ids.length };
   }
 
-  const rule = `auto-assign rule for tab "${tabLabel}"`;
+  const rule = isAllTabsRoute(route)
+    ? `auto-assign rule for all ${sourceLabel ?? route.source} leads`
+    : `auto-assign rule for tab "${tabLabel}"`;
   for (const lead of leads) {
     const fromStatusCode = fromStatus.get(lead.id) ?? null;
     const ownerIsActiveBde = isActiveBde(lead.assignedTo);
@@ -225,6 +276,12 @@ export async function applySheetRoute(route: SheetRoute, targets: RouteTarget[],
           bumpLastActivity: false,
         });
       }
+      // After the service: whoever assigns this lead by hand needs it, or a study
+      // abroad candidate would get the nursing intro.
+      if (consultantInactive) {
+        outcome.failed++;
+        continue;
+      }
       // A Study Abroad rule never sends the nursing intro, even to a lead that
       // keeps an older service of its own.
       await assignLeadTo(lead.id, route.assigneeUserId, null, { via: why, ...(studyAbroadRule ? { studyAbroadRule: true } : {}) });
@@ -239,6 +296,12 @@ export async function applySheetRoute(route: SheetRoute, targets: RouteTarget[],
         message: e instanceof Error ? e.message : String(e),
       });
     }
+  }
+  if (consultantInactive && outcome.failed > 0) {
+    await notifyAutoAssignBlocked({
+      body: `Leads from the tab "${tabLabel}" are not being assigned, because the consultant its rule names is not active. Assign them by hand, and ask an admin to change the rule.`,
+      linkUrl: "/crm/leads?assignee=unassigned",
+    });
   }
   return outcome;
 }

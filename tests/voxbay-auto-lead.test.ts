@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   lead: { createMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
   leadActivity: { create: vi.fn(), count: vi.fn() },
   leadPulseSource: { upsert: vi.fn() },
+  user: { findUnique: vi.fn() },
 }));
 const assignLeadTo = vi.hoisted(() => vi.fn());
 const reinquiry = vi.hoisted(() => ({
@@ -21,6 +22,8 @@ const roster = vi.hoisted(() => [{ userId: "bde1", displayName: "BDE One", usern
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 vi.mock("@/lib/crm-assign", () => ({ assignLeadTo }));
 vi.mock("@/lib/crm-reinquiry", () => reinquiry);
+const notifyAutoAssignBlocked = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/crm-notify", () => ({ notifyAutoAssignBlocked }));
 vi.mock("@/lib/crm-leads", () => ({
   getAssignableBdes: vi.fn(async () => roster),
   resolveDefaultStatus: vi.fn(async () => ({ id: "st_new" })),
@@ -103,6 +106,28 @@ describe("assignVoxbayLead", () => {
     expect(await assignVoxbayLead("lead1", "not_a_bde")).toBe(false);
     assignLeadTo.mockRejectedValue(new Error("boom"));
     expect(await assignVoxbayLead("lead1", "bde1")).toBe(false);
+  });
+});
+
+describe("a call answered by someone who can't be given the lead", () => {
+  const answeredBy = async (agent: unknown, id = "gone") => {
+    db.lead.findUnique.mockResolvedValue({ assignedToId: null, externalKey: "voxbay:+919000000001", candidateName: "Sample Caller" });
+    db.user.findUnique.mockResolvedValue(agent);
+    expect(await assignVoxbayLead("lead1", id)).toBe(false);
+    expect(assignLeadTo).not.toHaveBeenCalled();
+  };
+
+  it("tells the Marketing Admin when they are an inactive consultant", async () => {
+    // Login off only: the roster still lists them.
+    await answeredBy({ isActive: false, leadPulseRole: { active: true } }, "bde1");
+    await answeredBy({ isActive: true, leadPulseRole: { active: false } });
+    expect(notifyAutoAssignBlocked).toHaveBeenCalledTimes(2);
+    expect(notifyAutoAssignBlocked.mock.calls[0][0]).toMatchObject({ leadId: "lead1", linkUrl: "/crm/leads/lead1" });
+  });
+
+  it("stays quiet for someone who was never a consultant", async () => {
+    await answeredBy({ isActive: true, leadPulseRole: null });
+    expect(notifyAutoAssignBlocked).not.toHaveBeenCalled();
   });
 });
 

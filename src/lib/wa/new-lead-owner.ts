@@ -14,12 +14,14 @@
  * Fails closed: a message whose receiving number is unknown (the relay formats
  * carry none) is not assigned. Best-effort throughout — an owner who has left
  * the roster must never cost us the message, so a failed assignment is logged
- * and the lead stays unassigned.
+ * and the lead stays unassigned. An inactive owner (login or roster off) is given
+ * nothing, like every other automation, and the Marketing Admin is told.
  */
 
 import { prisma } from "../prisma";
 import { getSetting } from "../app-settings";
 import { logger } from "../logger";
+import { CONSULTANT_ACTIVE_SELECT, isInactiveConsultant } from "../crm-consultant-active";
 import { getCloudConfig } from "./cloud-provider";
 
 /** AppSetting key: the user id new API-number leads go to; blank = nobody (the old behaviour). */
@@ -35,10 +37,10 @@ export async function getNewLeadOwnerId(): Promise<string | null> {
   return raw?.trim() || null;
 }
 
-/** The consultants a new lead may go to: active L1/L2, the same rule assignLeadTo enforces. */
+/** The consultants a new lead may go to: active L1/L2 who can sign in. */
 export async function newLeadOwnerOptions(): Promise<{ userId: string; displayName: string; role: string }[]> {
   const rows = await prisma.leadPulseRole.findMany({
-    where: { active: true, role: { in: ["l1", "l2"] } },
+    where: { active: true, role: { in: ["l1", "l2"] }, user: { isActive: true } },
     orderBy: [{ role: "asc" }, { displayName: "asc" }],
     select: { userId: true, displayName: true, role: true },
   });
@@ -56,6 +58,15 @@ export async function assignNewWaLead(input: { leadId: string; receivedOn: strin
   const cloud = await getCloudConfig().catch(() => null);
   if (!isMainNumberMessage(input.receivedOn, cloud?.phoneNumberId)) return null;
   try {
+    const owner = await prisma.user.findUnique({ where: { id: ownerId }, select: CONSULTANT_ACTIVE_SELECT });
+    if (isInactiveConsultant(owner)) {
+      const { notifyAutoAssignBlocked } = await import("../crm-notify");
+      await notifyAutoAssignBlocked({
+        body: "New WhatsApp leads are not being assigned, because the owner chosen for new numbers is not active. Assign them by hand, and ask an admin to choose another owner.",
+        linkUrl: "/crm/leads?assignee=unassigned",
+      });
+      return null;
+    }
     // Imported here: crm-assign imports the mirror, which imports this module.
     const { assignLeadTo } = await import("../crm-assign");
     const lead = await assignLeadTo(input.leadId, ownerId, null, { via: "new WhatsApp number rule" });

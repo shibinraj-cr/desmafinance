@@ -155,6 +155,34 @@ export const CRM_GUIDE_CHANGES: GuideChange[] = [
       "New leads from the company WhatsApp number can now go straight to one consultant your admin chooses. Once the candidate has sent their name, qualification and experience, the chat shows under **Need to Assign to L2** in the Inbox. Open the lead and assign it to an L2 counsellor; it leaves the list as soon as an L2 owns it.",
   },
   {
+    date: "2026-12-29",
+    section: "inbox",
+    title: "The WhatsApp tab is now called Inbox",
+    detail:
+      "The left-bar tab that opens your chats is now **Inbox**, because it holds Instagram and Messenger as well as WhatsApp. Everything under it is where it was.",
+  },
+  {
+    date: "2026-12-29",
+    section: "notifications",
+    title: "A whole lead source can come to you",
+    detail:
+      "Besides one campaign, an admin can now send every lead from a source (for example every Website lead) straight to one consultant. If that's you, those leads arrive already assigned with a notification, and the timeline says **auto-assign rule for all … leads**.",
+  },
+  {
+    date: "2026-12-29",
+    section: "notifications",
+    title: "Meta leads are shared out in turn",
+    detail:
+      "When the round-robin is on, each new Meta lead goes to the next consultant in turn, so it arrives already assigned to you with a notification (**New lead assigned to you**, or **Lead reassigned to you** if it was someone else's), and its timeline says **Meta round-robin**. Leads that come in overnight or on Sunday wait for you in the morning: call those first. If you'll be away, ask your manager to pause you. If a lead isn't right for you, ask your manager to reassign it.",
+  },
+  {
+    date: "2026-12-29",
+    section: "inbox",
+    title: "Instagram and Messenger in the Inbox",
+    detail:
+      "The Inbox now holds Instagram and Messenger chats beside WhatsApp. Use the tabs at the top — **All**, **WhatsApp**, **Instagram**, **Messenger** — and answer from the same box; you no longer need Business Suite for a normal reply. Instagram and Messenger have no templates: more than 24 hours after the candidate's last message you can't reply from DesGro, so answer early, or call.",
+  },
+  {
     date: "2026-12-22",
     section: "inbox",
     title: "New WhatsApp numbers are asked for their details",
@@ -166,7 +194,7 @@ export const CRM_GUIDE_CHANGES: GuideChange[] = [
     section: "lead-check",
     title: "Lead Check",
     detail:
-      "About a day after a lead is assigned to you, DESMA's WhatsApp asks the candidate whether you contacted them, with three buttons: **Satisfied**, **Need more info**, **Not contacted**. **Not contacted** alerts you and the managers and adds a **Call now** task. See your candidates' answers under CRM → **WhatsApp** → **Lead Check**, call back anyone in **Needs action**, then click **Mark handled**.",
+      "About a day after a lead is assigned to you, DESMA's WhatsApp asks the candidate whether you contacted them, with three buttons: **Satisfied**, **Need more info**, **Not contacted**. **Not contacted** alerts you and the managers and adds a **Call now** task. See your candidates' answers under CRM → **Inbox** → **Lead Check**, call back anyone in **Needs action**, then click **Mark handled**.",
   },
   {
     date: "2026-12-01",
@@ -638,25 +666,28 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
     },
     {
       id: "inbox",
-      title: "Answer WhatsApp in the Inbox",
+      title: "Answer WhatsApp, Instagram and Messenger in the Inbox",
       group: "Your day",
       pages: ["/crm/inbox", "/crm/wa-replies"],
-      summary: `${where("/crm/inbox")} holds the WhatsApp chats on the company number for leads assigned to you. The badge counts chats waiting on a reply.`,
+      summary: `${where("/crm/inbox")} holds the WhatsApp, Instagram and Messenger chats of leads assigned to you. The badge counts chats waiting on a reply.`,
       blocks: [
         {
           kind: "steps",
           items: [
+            "The tabs at the top pick the channel: **All**, **WhatsApp**, **Instagram** or **Messenger**. The number under each is how many chats there need a reply.",
             "The Inbox opens on **Needs reply**: chats where the candidate wrote last. **Bot replied** holds chats nobody answered where an automated message went after theirs. **Need to Assign to L2** holds new WhatsApp leads whose name, qualification and experience are in but who have no L2 counsellor yet: assign each one to an L2. **Mine**, **Unread** and **All** are the other views.",
             "Open a chat. The pill at the top is the reply window: green **…h …m left** means you can type freely; grey **Template only** means 24 hours have passed since the candidate's last message.",
             "Inside the window, type your reply and press Enter (Shift+Enter for a new line) — or switch to **Template**.",
-            "Outside the window, pick an approved template under **Choose a template…**, fill each {{1}} box, check **This is what will be sent** and click **Send this message**.",
+            "Outside the window on **WhatsApp**, pick an approved template under **Choose a template…**, fill each {{1}} box, check **This is what will be sent** and click **Send this message**.",
+            "Outside the window on **Instagram** or **Messenger** (the pill says **Window closed**) there are no templates: reply in Business Suite, or call the candidate.",
             "Use the right-hand panel to update the lead without leaving the chat: stage, status, service, quality, and **+ Add task**. Select text in a message to use it as the name, country or destination.",
           ],
         },
         {
           kind: "tips",
           items: [
-            "Every reply you send is logged on the lead's timeline as a WhatsApp contact by you, so it counts for your response time and stops the uncontacted alarm.",
+            "Every WhatsApp reply you send is logged on the lead's timeline as a WhatsApp contact by you, so it counts for your response time and stops the uncontacted alarm.",
+            "Instagram and Messenger replies are logged on the timeline too, but don't count as a WhatsApp or a call: they don't add to your contact figures or response time, and don't stop the uncontacted alarm.",
             "**Close conversation** clears a finished chat from your list. It doesn't change the lead's stage, and the chat reopens by itself if the candidate writes again.",
             "When a number the CRM has never seen messages the company WhatsApp, a new lead is created by itself, named with the phone number and with source **WA API**. Add the candidate's name once you know it.",
           ],
@@ -817,7 +848,7 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
           rows: [
             [
               "New lead assigned to you / Lead reassigned to you",
-              `The lead is yours now — contact it within ${alarmAfter}. It may come from a person or straight from a campaign an admin routed to you.`,
+              `The lead is yours now — contact it within ${alarmAfter}. It may come from a person, straight from a campaign or a whole lead source an admin routed to you, or from the Meta round-robin.`,
             ],
             ["Re-marketing lead replied", `The candidate answered a re-marketing message and is back in ${FU}. Call them.`],
             ["Automated reminder sent to your candidate", "A task reminder went out because the task was still open. Follow up and complete it."],
@@ -829,6 +860,16 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
           items: [
             "**Open ↗** takes you to the lead; **Mark read** clears it.",
             "Keep **Notify me when a lead is assigned to me** ticked under **Notification settings**.",
+          ],
+        },
+        {
+          kind: "tips",
+          title: "Meta leads are shared out in turn",
+          items: [
+            "When the round-robin is on, new Meta leads are handed to the consultants in it one after another. Yours arrive already assigned, with a notification (**New lead assigned to you**, or **Lead reassigned to you** if it was someone else's); the timeline says **Meta round-robin**.",
+            "Leads that come in overnight or on Sunday wait for you in the morning. Call them first.",
+            "Going to be away? Ask your manager to pause you, so the next leads go to someone else.",
+            "A lead isn't right for you? Ask your manager to reassign it.",
           ],
         },
       ],
@@ -919,7 +960,7 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
             ["Referral link", "The candidate's own link to share, the leads it has brought in, and their referral rewards."],
             [
               "Tabs",
-              "**Tasks**, **WhatsApp** (company-number chat), **Instagram** / **Messenger** (only for leads from an Instagram DM or a Facebook Messenger message — read-only, reply in Business Suite).",
+              "**Tasks**, **WhatsApp** (company-number chat), **Instagram** / **Messenger** (only for leads from an Instagram DM or a Facebook Messenger message — click **Open in Inbox** to reply).",
             ],
           ],
         },

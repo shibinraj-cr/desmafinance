@@ -340,7 +340,7 @@ export function WaDetailsChaseCard() {
             label="Assign every new lead from the API number to"
             hint={
               ownerId
-                ? "Assigned the moment the lead is created, whatever the mode below — they get the lead's notifications, and the chat moves to them. Leads from the Business-app number are not assigned. Once the basics are in, the chat shows under “Need to Assign to L2” in the WhatsApp inbox until an L2 owns it."
+                ? "Assigned the moment the lead is created, whatever the mode below — they get the lead's notifications, and the chat moves to them. Leads from the Business-app number are not assigned. Once the basics are in, the chat shows under “Need to Assign to L2” in the Inbox until an L2 owns it."
                 : "Nobody: new leads arrive unassigned, as before."
             }
           >
@@ -352,7 +352,7 @@ export function WaDetailsChaseCard() {
                 </option>
               ))}
               {ownerId && !(s?.ownerOptions ?? []).some((o) => o.userId === ownerId) && (
-                <option value={ownerId}>No longer in the roster</option>
+                <option value={ownerId}>No longer active</option>
               )}
             </select>
           </Field>

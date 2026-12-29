@@ -30,6 +30,21 @@ export const SHEET_LEADS_DATE_FLOOR_KEY = "sheet_leads_date_floor";
 export const SHEET_LEADS_ROUTES_KEY = "sheet_leads_routes";
 
 /**
+ * The round-robin for sheet leads ("share new Meta leads in turn between these
+ * consultants"), as JSON keyed by source. Parsed by `parseRotationConfig` in
+ * crm-sheet-rotation.ts; managed on CRM → Settings → Lead capture, with pause /
+ * resume also on the Leads page.
+ *
+ * Two keys on purpose. The CONFIG is what people change (members, on/off, the
+ * tabs left out, pauses). The STATE is whose turn it is, written by every batch
+ * the sheet webhook takes in. Keeping them apart means an admin's save can never
+ * rewind the turn order, and a busy webhook can never overwrite an admin's
+ * change — each has its own lock (see crm-sheet-rotation.ts).
+ */
+export const SHEET_LEADS_ROTATION_KEY = "sheet_leads_rotation";
+export const SHEET_LEADS_ROTATION_STATE_KEY = "sheet_leads_rotation_state";
+
+/**
  * User id of the CRM/marketing supervisor who is notified (and owns the
  * follow-up task for unassigned leads) whenever a re-inquiry is detected. Set on
  * the CRM → Settings page; falls back to the CRM_REINQUIRY_SUPERVISOR_USER_ID

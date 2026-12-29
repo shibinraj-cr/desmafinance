@@ -373,7 +373,7 @@ export const MODULES: AppModule[] = [
         href: "/crm/inbox",
         label: "Inbox",
         icon: "forum",
-        group: "WHATSAPP",
+        group: "INBOX",
       },
       {
         // Right after the Inbox: is every message answered, and how fast? Same
@@ -382,7 +382,7 @@ export const MODULES: AppModule[] = [
         href: "/crm/wa-replies",
         label: "Reply Tracker",
         icon: "mark_chat_read",
-        group: "WHATSAPP",
+        group: "INBOX",
       },
       {
         // Lead Handling Check: what candidates answered when WhatsApp asked them,
@@ -392,7 +392,7 @@ export const MODULES: AppModule[] = [
         href: "/crm/lead-check",
         label: "Lead Check",
         icon: "fact_check",
-        group: "WHATSAPP",
+        group: "INBOX",
       },
       {
         // Lives beside the inbox rather than in Tools: both are the WhatsApp
@@ -401,7 +401,7 @@ export const MODULES: AppModule[] = [
         href: "/crm/broadcasts",
         label: "Broadcasts",
         icon: "campaign",
-        group: "WHATSAPP",
+        group: "INBOX",
       },
       {
         // Right after Broadcasts: who replied to a campaign, whether each reply
@@ -412,7 +412,7 @@ export const MODULES: AppModule[] = [
         href: "/crm/broadcasts/report",
         label: "Broadcast Report",
         icon: "insights",
-        group: "WHATSAPP",
+        group: "INBOX",
       },
       {
         // Not adminOnly: gated by an explicit page grant so a marketing

@@ -9,6 +9,7 @@
 import { prisma } from "./prisma";
 import { getSetting, REINQUIRY_SUPERVISOR_KEY } from "./app-settings";
 import { getEmailConfig, sendEmail } from "./mailer";
+import { CONSULTANT_ACTIVE_SELECT, isInactiveConsultant } from "./crm-consultant-active";
 import { marketingAdminUserIds, notifyReInquiry } from "./crm-notify";
 
 // Lost / terminal dispositions. A re-inquiry on one of these is the strongest
@@ -131,14 +132,18 @@ export function buildSupervisorDigest(outcomes: ReInquiryOutcome[], baseUrl?: st
 export async function recordReInquiry(ev: ReInquiryEvent, ctx: ReInquiryContext): Promise<ReInquiryOutcome | null> {
   const lead = await prisma.lead.findUnique({
     where: { id: ev.leadId },
-    select: { id: true, candidateName: true, assignedToId: true, inquiryCount: true, status: { select: { code: true, label: true } } },
+    select: { id: true, candidateName: true, assignedToId: true, assignedTo: { select: CONSULTANT_ACTIVE_SELECT }, inquiryCount: true, status: { select: { code: true, label: true } } },
   });
   if (!lead) return null;
 
   const when = ev.occurredAt ?? new Date();
   const revived = isLostStatusCode(lead.status.code) && !!ctx.reMarketingStatusId;
   const newCount = (lead.inquiryCount ?? 1) + 1;
-  const actionOwner = lead.assignedToId ?? ctx.supervisorUserId ?? null;
+  // An inactive owner would never do the task, so it goes to nobody: an
+  // unassigned open task follows the lead to its next consultant
+  // (crmTaskFollowAssignmentWhere), which one given to a stand-in would not.
+  const ownerInactive = isInactiveConsultant(lead.assignedTo);
+  const actionOwner = ownerInactive ? null : (lead.assignedToId ?? ctx.supervisorUserId ?? null);
   const dueAt = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
   const subject = buildReInquiryTaskSubject(lead.candidateName, ev.campaign);
   const note = buildReInquiryTaskNote({ fromStatus: lead.status.label, revived, source: ev.source, campaign: ev.campaign, when, count: newCount });
@@ -160,7 +165,7 @@ export async function recordReInquiry(ev: ReInquiryEvent, ctx: ReInquiryContext)
         metadata: { source: ev.source ?? null, campaign: ev.campaign ?? null, occurredAt: when.toISOString(), fromStatus: lead.status.label, fromStatusCode: lead.status.code, revived, inquiryCount: newCount },
       },
     });
-    // Action task: the consultant who owns the lead, else the supervisor.
+    // Action task: the consultant who owns the lead, else the supervisor (nobody when the owner is inactive).
     const action = await tx.crmTask.create({
       data: { leadId: lead.id, subject, priority: "high", status: "open", dueAt, assignedToId: actionOwner, createdById: null, note },
     });
@@ -175,7 +180,7 @@ export async function recordReInquiry(ev: ReInquiryEvent, ctx: ReInquiryContext)
         data: {
           leadId: lead.id, subject: `Re-inquiry oversight — ${lead.candidateName}`, priority: "normal", status: "open",
           dueAt, assignedToId: ctx.supervisorUserId, createdById: null,
-          note: `Oversight copy. ${note}${lead.assignedToId ? "" : " Lead is UNASSIGNED — assign a consultant."}`,
+          note: `Oversight copy. ${note}${!lead.assignedToId ? " Lead is UNASSIGNED — assign a consultant." : ownerInactive ? " Its consultant is not active — assign another one." : ""}`,
         },
       });
     }

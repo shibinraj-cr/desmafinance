@@ -108,6 +108,9 @@ export const OUTBOUND_CONTACT_TYPES = ["CALL_LOGGED", "EMAIL_SENT", "WHATSAPP_SE
  */
 export const WORK_ACTIVITY_TYPES = [
   ...OUTBOUND_CONTACT_TYPES,
+  // Answering on Instagram / Messenger is working the lead. It stays out of the
+  // outbound-contact counts, whose columns are call / email / WhatsApp.
+  "DM_SENT",
   "NOTE_ADDED",
   "STATUS_CHANGED",
   "SUB_STATUS_CHANGED",

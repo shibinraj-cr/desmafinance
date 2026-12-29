@@ -63,7 +63,7 @@ export type InboxScope = {
  * "Need to Assign to L2": a lead the WhatsApp auto-ask handled whose basics are
  * in and who still has no L2 counsellor. The L1 who owns new WhatsApp numbers
  * (see wa/new-lead-owner) works this list, handing each lead on; it leaves the
- * list the moment an active L2 owns it.
+ * list the moment an active L2 (roster and login both on) owns it.
  *
  * Basics in = the auto-ask stamped `basicsAt` (her name, qualification and
  * experience read from the chat, live mode), or a person has put all three on
@@ -78,7 +78,7 @@ export const NEEDS_L2_WHERE: Prisma.WaConversationWhereInput = {
     is: {
       detailsChase: { isNot: null },
       status: { kind: "active" },
-      NOT: { assignedTo: { is: { leadPulseRole: { is: { role: "l2", active: true } } } } },
+      NOT: { assignedTo: { is: { isActive: true, leadPulseRole: { is: { role: "l2", active: true } } } } },
       OR: [
         { detailsChase: { is: { basicsAt: { not: null } } } },
         {

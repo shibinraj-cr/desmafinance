@@ -54,6 +54,8 @@ import {
 } from "./crm-webhook";
 import { recordLeadActivity } from "./crm-activity";
 import { REMARKETING_STATUS_CODE } from "./crm-reinquiry";
+import { CONSULTANT_ACTIVE_SELECT, isInactiveConsultant } from "./crm-consultant-active";
+import { bellRecipients } from "./crm-notify";
 import {
   buildTouchParams,
   parseTouchParams,
@@ -935,6 +937,14 @@ async function recordTouchOnThread(input: {
   await markAutomatedSend(conversation.conversationId);
 }
 
+/** Would this touch tell the candidate who their consultant is? A Wabis payload always carries it. */
+function touchNamesAgent(config: RemarketingConfig, templateVars: Map<string, number> | null, touchIndex: number): boolean {
+  if (config.transport !== "cloud") return true;
+  const template = config.templates[touchIndex - 1];
+  const used = template ? templateVars?.get(`${template.name}:${template.language}`) : 0;
+  return (config.templateParams[touchIndex - 1] ?? []).slice(0, used).some((t) => t === "agent" || t === "agent_phone");
+}
+
 // ── Daily scheduler (driven by /api/cron/crm-webhooks) ──────────────────────
 
 /**
@@ -947,7 +957,7 @@ export async function runRemarketingScheduler(): Promise<{
   touchesSent: number;
   completed: number;
   stopped: number;
-  /** Touches due but held back by the send policy (quiet hours, contact limit) — sent on a later run. */
+  /** Touches due but held back — quiet hours, the contact limit, or an inactive consultant — sent on a later run. */
   deferred?: number;
   skipped?: string;
 }> {
@@ -987,6 +997,17 @@ export async function runRemarketingScheduler(): Promise<{
       },
     },
   });
+
+  // Who the drip would speak for: the lead's owner, else the campaign's (a plain
+  // column with no relation, hence one lookup for them all).
+  const ownerOf = (c: (typeof campaigns)[number]) => c.lead.assignedToId ?? c.ownerUserId;
+  const heldByTouch = new Map<number, string[]>();
+  const ownerIds = Array.from(new Set(campaigns.map(ownerOf).filter((id): id is string => !!id)));
+  const owners = await prisma.user.findMany({
+    where: { id: { in: ownerIds } },
+    select: { id: true, ...CONSULTANT_ACTIVE_SELECT },
+  });
+  const inactiveOwners = new Set(owners.filter((u) => isInactiveConsultant(u)).map((u) => u.id));
 
   let touchesSent = 0;
   let completed = 0;
@@ -1044,6 +1065,16 @@ export async function runRemarketingScheduler(): Promise<{
       const due = dueTouchIndex({ startedAt: c.startedAt, now, offsets: config.offsets, sent });
 
       if (due) {
+        // No automation speaks for an inactive consultant. The touch stays due and
+        // goes out once the lead has an active one; it is dropped before the run's
+        // send cap is applied, so held leads never use up other leads' places. With
+        // nobody on the lead, only a touch naming the campaign's owner is held.
+        const ownerId = ownerOf(c);
+        if (ownerId && inactiveOwners.has(ownerId) && (c.lead.assignedToId || touchNamesAgent(config, templateVars, due))) {
+          deferred++;
+          heldByTouch.set(due, [...(heldByTouch.get(due) ?? []), c.id]);
+          continue;
+        }
         // The shared send policy, asked per PHONE: an opt-out on any of this
         // person's leads ends the drip; quiet hours or the contact limit hold the
         // touch back — it stays due and a later run sends it. Two campaigns on
@@ -1091,6 +1122,16 @@ export async function runRemarketingScheduler(): Promise<{
     } catch (e) {
       console.error(`[crm-remarketing] campaign ${c.id} scheduler error:`, e);
     }
+  }
+
+  // A held drip's clock stops: its start moves so the held touch is due today, not
+  // weeks ago. The later touches then keep their normal gaps instead of all being
+  // due the moment the lead has an active consultant.
+  for (const [due, ids] of heldByTouch) {
+    const startedAt = new Date(now.getTime() - config.offsets[due - 1] * 86_400_000);
+    await prisma.crmRemarketingCampaign
+      .updateMany({ where: { id: { in: ids }, status: "running", startedAt: { lt: startedAt } }, data: { startedAt } })
+      .catch((e) => console.error("[crm-remarketing] pausing held campaigns failed:", e));
   }
 
   // Phase 2 — the expensive part: POST the due touches to Wabis CONCURRENTLY in
@@ -1394,22 +1435,23 @@ export async function handleRemarketingReply(input: {
   return { ok: true, action: "advanced", leadId: found.id };
 }
 
-/** Tell the owning consultant their re-marketing lead replied and is live again. */
+/** Tell the owning consultant (the Marketing Admin, if they are inactive) their re-marketing lead replied and is live again. */
 async function notifyRemarketingResponse(
   userId: string,
   leadId: string,
   candidateName: string,
 ): Promise<void> {
   try {
-    await prisma.crmNotification.create({
-      data: {
-        userId,
+    const { userIds, note } = await bellRecipients(userId);
+    await prisma.crmNotification.createMany({
+      data: userIds.map((id) => ({
+        userId: id,
         kind: "remarketing_response",
         title: "Re-marketing lead replied",
-        body: `${candidateName || "A candidate"} replied to your re-marketing campaign and is back in Follow-Up.`,
+        body: `${candidateName || "A candidate"} replied to ${note ? "a" : "your"} re-marketing campaign and is back in Follow-Up.${note}`,
         linkUrl: `/crm/leads/${leadId}`,
         leadId,
-      },
+      })),
     });
   } catch (e) {
     console.error("[crm-remarketing] notifyRemarketingResponse failed:", e);

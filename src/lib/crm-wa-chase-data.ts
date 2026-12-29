@@ -535,10 +535,12 @@ async function applyReadings(input: {
       if (other.assignedToId && other.assignedToId !== lead.assignedToId) {
         stopped = "duplicate_lead";
         await stopChase(chase.id, lead.id, "duplicate_lead", ["running", "replied"]);
-        await notifyUsers([other.assignedToId], {
+        const { bellRecipients } = await import("./crm-notify");
+        const { userIds, note } = await bellRecipients(other.assignedToId);
+        await notifyUsers(userIds, {
           kind: "wa_details_duplicate",
-          title: "Your candidate wrote from a new WhatsApp number",
-          body: `A new WhatsApp lead gave the email ${lead.email}, which is on your lead "${other.candidateName}". Check whether it is the same person.`,
+          title: `${note ? "A" : "Your"} candidate wrote from a new WhatsApp number`,
+          body: `A new WhatsApp lead gave the email ${lead.email}, which is on ${note ? "the" : "your"} lead "${other.candidateName}". Check whether it is the same person.${note}`,
           leadId: lead.id,
         });
       }
@@ -567,17 +569,16 @@ async function notifyUsers(
     .catch((e) => logger.warn("wa_chase_notify_failed", { leadId: n.leadId, message: errorText(e) }));
 }
 
-/** The lead's owner — or, for a lead nobody owns yet, whoever assigns leads. */
+/** The lead's owner — or, for a lead nobody owns yet or whose owner is inactive, whoever assigns leads. */
 async function notifyLeadOwner(
   lead: { id: string; assignedToId: string | null },
   n: { kind: string; title: string; body: string },
 ): Promise<void> {
-  let ids = lead.assignedToId ? [lead.assignedToId] : [];
-  if (!ids.length) {
-    const { marketingAdminUserIds } = await import("./crm-notify");
-    ids = await marketingAdminUserIds().catch(() => []);
-  }
-  await notifyUsers(ids, { ...n, leadId: lead.id });
+  const { bellRecipients, marketingAdminUserIds } = await import("./crm-notify");
+  const { userIds, note } = lead.assignedToId
+    ? await bellRecipients(lead.assignedToId)
+    : { userIds: await marketingAdminUserIds().catch(() => []), note: "" };
+  await notifyUsers(userIds, { ...n, body: n.body + note, leadId: lead.id });
 }
 
 /** Has anyone on the team written in this thread since the chase began? */
@@ -1433,11 +1434,10 @@ async function moveToTarget(row: DueChase, cfg: WaChaseConfig, now: Date): Promi
   await syncPipelineToLeadStatus({ leadId: row.leadId, toCode: target.code });
 
   if (row.lead.assignedToId) {
-    await notifyUsers([row.lead.assignedToId], {
+    await notifyLeadOwner({ id: row.leadId, assignedToId: row.lead.assignedToId }, {
       kind: "wa_details_no_reply",
       title: "No reply on WhatsApp",
       body: `${leadLabel(row.lead)} didn't answer ${messages} automatic messages and was moved to ${target.label}. Nobody has called them yet.`,
-      leadId: row.leadId,
     });
   }
   return "moved";

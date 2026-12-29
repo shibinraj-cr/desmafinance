@@ -20,7 +20,7 @@ import { openAppLauncher } from "@/components/AppLauncher";
 import { newsBadgeLabel } from "@/lib/news/constants";
 import { useWaLiveCount, type WaLiveCounts } from "@/components/wa-live-count";
 
-/** Hover text for the WhatsApp badge: what the number is, and the desk behind it. */
+/** Hover text for the Inbox badge: what the number is, and the desk behind it. */
 function waBadgeTitle(wa: WaLiveCounts | null): string | undefined {
   if (!wa || wa.waiting === 0) return undefined;
   return `${wa.waiting} waiting on a reply · ${wa.count} open chats`;
@@ -118,7 +118,7 @@ function groupNavForModule(
       // The CRM "NOTIFICATIONS" group holds /crm/notifications — badge it with
       // the signed-in user's unread CRM-notification count.
       const hasNotifs = g.pages.some((p) => p.href === "/crm/notifications");
-      // The CRM "WHATSAPP" group leads with the inbox — badge it with the live
+      // The CRM "INBOX" group leads with the inbox — badge it with the live
       // count of threads waiting on a reply, in place of the thread-list panel
       // that used to sit at the bottom of the rail.
       const hasInbox = g.pages.some((p) => p.href === "/crm/inbox");

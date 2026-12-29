@@ -8,8 +8,10 @@ const assignLeadTo = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/crm-assign", () => ({ assignLeadTo }));
 const logger = vi.hoisted(() => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn() }));
 vi.mock("@/lib/logger", () => ({ logger }));
-const db = vi.hoisted(() => ({ leadPulseRole: { findMany: vi.fn() } }));
+const db = vi.hoisted(() => ({ leadPulseRole: { findMany: vi.fn() }, user: { findUnique: vi.fn() } }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
+const notifyAutoAssignBlocked = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/crm-notify", () => ({ notifyAutoAssignBlocked }));
 
 import { WA_NEW_LEAD_OWNER_KEY, assignNewWaLead, isMainNumberMessage, newLeadOwnerOptions } from "@/lib/wa/new-lead-owner";
 
@@ -18,6 +20,7 @@ beforeEach(() => {
   settings.values = { [WA_NEW_LEAD_OWNER_KEY]: "u_l1" };
   cloud.value = { phoneNumberId: "PNID_MAIN" };
   assignLeadTo.mockResolvedValue({ assignedToId: "u_l1" });
+  db.user.findUnique.mockResolvedValue({ isActive: true, leadPulseRole: { active: true } });
 });
 
 describe("isMainNumberMessage", () => {
@@ -54,6 +57,16 @@ describe("assignNewWaLead", () => {
     expect(assignLeadTo).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["login off", { isActive: false, leadPulseRole: { active: true } }],
+    ["roster off", { isActive: true, leadPulseRole: { active: false } }],
+  ])("gives an inactive owner nothing and tells the Marketing Admin (%s)", async (_n, owner) => {
+    db.user.findUnique.mockResolvedValue(owner);
+    expect(await assignNewWaLead({ leadId: "lead1", receivedOn: "PNID_MAIN" })).toBeNull();
+    expect(assignLeadTo).not.toHaveBeenCalled();
+    expect(notifyAutoAssignBlocked).toHaveBeenCalledTimes(1);
+  });
+
   it("never throws: an owner who left the roster leaves the lead unassigned and is logged", async () => {
     assignLeadTo.mockRejectedValue(new Error("Assignee must be an active L1/L2 BDE"));
     expect(await assignNewWaLead({ leadId: "lead1", receivedOn: "PNID_MAIN" })).toBeNull();
@@ -62,9 +75,9 @@ describe("assignNewWaLead", () => {
 });
 
 describe("newLeadOwnerOptions", () => {
-  it("offers active L1 and L2 consultants only", async () => {
+  it("offers active L1 and L2 consultants who can sign in", async () => {
     db.leadPulseRole.findMany.mockResolvedValue([]);
     await newLeadOwnerOptions();
-    expect(db.leadPulseRole.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { active: true, role: { in: ["l1", "l2"] } } }));
+    expect(db.leadPulseRole.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { active: true, role: { in: ["l1", "l2"] }, user: { isActive: true } } }));
   });
 });

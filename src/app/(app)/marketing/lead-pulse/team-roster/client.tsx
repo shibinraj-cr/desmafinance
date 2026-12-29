@@ -399,7 +399,7 @@ function RosterRow({ row, regions }: { row: RosterRow; regions: RegionOption[] }
             <div
               className="mt-[6px] text-[11px] space-y-[2px]"
               style={{ color: "var(--lp-on-surface-variant)" }}
-              title="Change these in CRM › WhatsApp › Lead Check › Settings."
+              title="Change these in CRM › Inbox › Lead Check › Settings."
             >
               {row.intro === "pending" && <div>WhatsApp intro: not decided yet</div>}
               <div>Lead Check: {row.leadCheck === "pending" ? "not decided yet" : row.leadCheck}</div>

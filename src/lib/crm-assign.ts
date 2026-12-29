@@ -8,7 +8,7 @@
  * owners for the same person.
  */
 import { prisma } from "./prisma";
-import { badRequest, notFound } from "./http-error";
+import { badRequest, conflict, notFound } from "./http-error";
 import { recordLeadActivity } from "./crm-activity";
 import { notifyLeadAssigned } from "./crm-notify";
 import { enqueueLeadAssignedWebhook } from "./crm-webhook";
@@ -32,9 +32,39 @@ export async function lastCentralPoolOwner(leadId: string): Promise<string | nul
   return m && m.centralPool === true && typeof m.fromUserId === "string" ? m.fromUserId : null;
 }
 
+/**
+ * The batch form of `lastCentralPoolOwner`: lead id → the consultant each lead
+ * was last released from into the central pool, for the leads that have one.
+ * Same rule, applied per lead — take the LATEST UNASSIGNED entry, then look at
+ * its `centralPool` mark — so an older pool release followed by a plain
+ * unassign does not count. One query instead of one per lead, for the
+ * round-robin, which has to know this for a whole batch before it picks.
+ */
+export async function lastCentralPoolOwners(leadIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (leadIds.length === 0) return out;
+  const rows = await prisma.leadActivity.findMany({
+    where: { leadId: { in: leadIds }, type: "UNASSIGNED" },
+    orderBy: { occurredAt: "desc" },
+    select: { leadId: true, metadata: true },
+  });
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (seen.has(row.leadId)) continue; // only the latest entry per lead decides
+    seen.add(row.leadId);
+    const m = (row.metadata ?? null) as { centralPool?: unknown; fromUserId?: unknown } | null;
+    if (m && m.centralPool === true && typeof m.fromUserId === "string") out.set(row.leadId, m.fromUserId);
+  }
+  return out;
+}
+
 /** The operative rule: a lead revived from the central pool goes to a different consultant. */
 export function isSameOwnerRevival(previousOwnerId: string | null, targetUserId: string | null): boolean {
   return !!previousOwnerId && !!targetUserId && previousOwnerId === targetUserId;
+}
+
+function ownerChanged() {
+  return conflict("Someone else assigned this lead in the meantime", "owner_changed");
 }
 
 export async function assignLeadTo(
@@ -48,6 +78,16 @@ export async function assignLeadTo(
     via?: string;
     /** Assigned by a Study Abroad tab rule: never send the nursing intro (see leadAssignedSkipReason). */
     studyAbroadRule?: boolean;
+    /**
+     * Only assign if the lead is still owned by this user (null = still
+     * unowned); otherwise throw 409 `owner_changed` and change nothing. For the
+     * system (the round-robin), which decides from a read taken moments
+     * earlier: if a person assigned the lead in between, theirs stands — no
+     * second assignment, notification or WhatsApp intro. Omitted = no check.
+     */
+    expectOwnerId?: string | null;
+    /** The round-robin that made this assignment (its source, e.g. "meta"), recorded on the timeline entry. */
+    rotation?: string;
   } = {},
 ): Promise<LeadWithRels> {
   const existing = await prisma.lead.findUnique({
@@ -61,6 +101,12 @@ export async function assignLeadTo(
     },
   });
   if (!existing) throw notFound();
+
+  // Checked before anything else — in particular before the "assignee
+  // unchanged" shortcut below, which would otherwise count a lead someone else
+  // already gave to this same consultant as the caller's own assignment.
+  const guarded = opts.expectOwnerId !== undefined;
+  if (guarded && existing.assignedToId !== opts.expectOwnerId) throw ownerChanged();
 
   // Validate the new assignee is an active L1/L2 BDE (matches the dropdown).
   let targetName: string | null = null;
@@ -118,18 +164,24 @@ export async function assignLeadTo(
   const assignedAt = new Date();
   // The new owner's five days to rate the lead start now (see qualityDueAtOnAssign).
   const qualityDueAt = targetUserId ? qualityDueAtOnAssign(existing, assignedAt) : undefined;
+  // Stamp the assignment moment (cleared on unassign) so the list can show an
+  // "Assigned" date and filter by it.
+  const data = {
+    assignedToId: targetUserId,
+    assignedAt: targetUserId ? assignedAt : null,
+    ...(qualityDueAt ? { qualityDueAt } : {}),
+  };
   const updated = await prisma.$transaction(async (tx) => {
-    const lead = await tx.lead.update({
-      where: { id: leadId },
-      // Stamp the assignment moment (cleared on unassign) so the list can show an
-      // "Assigned" date and filter by it.
-      data: {
-        assignedToId: targetUserId,
-        assignedAt: targetUserId ? assignedAt : null,
-        ...(qualityDueAt ? { qualityDueAt } : {}),
-      },
-      include: leadRowInclude,
-    });
+    let lead: LeadWithRels;
+    if (guarded) {
+      // The owner check again, atomically with the write: the up-front one can
+      // race a person assigning the same lead a moment later.
+      const res = await tx.lead.updateMany({ where: { id: leadId, assignedToId: opts.expectOwnerId ?? null }, data });
+      if (res.count === 0) throw ownerChanged();
+      lead = await tx.lead.findUniqueOrThrow({ where: { id: leadId }, include: leadRowInclude });
+    } else {
+      lead = await tx.lead.update({ where: { id: leadId }, data, include: leadRowInclude });
+    }
     await tx.crmTask.updateMany({
       where: { leadId, status: "open", ...crmTaskFollowAssignmentWhere(existing.assignedToId) },
       data: { assignedToId: targetUserId },
@@ -159,6 +211,9 @@ export async function assignLeadTo(
       fromUserId: existing.assignedToId,
       toUserId: targetUserId,
       ...(opts.centralPool && !targetUserId ? { centralPool: true } : {}),
+      // Lets the round-robin's own counts ("today 3 · 7 days 18") find its
+      // assignments without parsing the summary text.
+      ...(opts.rotation && targetUserId ? { rotation: opts.rotation } : {}),
     },
   });
 

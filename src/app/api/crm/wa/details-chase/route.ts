@@ -108,10 +108,10 @@ export const GET = withApiHandler(async () => {
     mode: cfg.mode,
     newLeadOwnerId: ownerId,
     ownerOptions: owners,
-    // A stored owner who has since left the roster: new leads now arrive unassigned.
+    // A stored owner who is no longer active: new leads now arrive unassigned.
     ownerProblem:
       ownerId && !owners.some((o) => o.userId === ownerId)
-        ? "The chosen owner is no longer an active L1/L2 in the Team Roster, so new numbers arrive unassigned. Pick someone else."
+        ? "The chosen owner is no longer an active L1/L2 (their login or Team Roster entry is off), so new numbers arrive unassigned. Pick someone else."
         : null,
     // Blank = the default wording is in use; the form shows the default as a placeholder.
     texts: { intro: rawIntro ?? "", missingAsk: rawMissing ?? "", thanks: rawThanks ?? "", holding: rawHolding ?? "" },
@@ -207,7 +207,7 @@ export const POST = withApiHandler(async (req: Request) => {
 
   const ownerId = data.newLeadOwnerId === undefined ? undefined : data.newLeadOwnerId?.trim() || null;
   if (ownerId && !(await newLeadOwnerOptions()).some((o) => o.userId === ownerId)) {
-    throw unprocessable("The owner for new numbers must be an active L1/L2 in the Team Roster.", "wa_new_lead_owner_invalid");
+    throw unprocessable("The owner for new numbers must be an active L1/L2 in the Team Roster who can sign in.", "wa_new_lead_owner_invalid");
   }
 
   const values: [string, string][] = [

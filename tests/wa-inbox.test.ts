@@ -81,7 +81,7 @@ describe("buildInboxWhere", () => {
     expect(lead.detailsChase).toEqual({ isNot: null });
     expect(lead.status).toEqual({ kind: "active" });
     // Leaves the list the moment an active L2 owns it.
-    expect(lead.NOT).toEqual({ assignedTo: { is: { leadPulseRole: { is: { role: "l2", active: true } } } } });
+    expect(lead.NOT).toEqual({ assignedTo: { is: { isActive: true, leadPulseRole: { is: { role: "l2", active: true } } } } });
     // Basics: stamped by the auto-ask, or all three typed on the lead by a person
     // (a name still equal to the number is no name).
     expect(lead.OR).toEqual([
