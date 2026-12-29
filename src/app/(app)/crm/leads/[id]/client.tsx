@@ -25,6 +25,7 @@ import { EnrollSheet } from "@/components/crm/EnrollSheet";
 import type { EnrollmentDTO } from "@/lib/crm-enrollment";
 import { ENROLLMENT_STATUS_LABEL, MIN_FIRST_PAYMENT } from "@/lib/crm-enroll-confirm";
 import { formatEnrollDate } from "@/lib/crm-enroll-date";
+import { RemarketingDialog, remarketingAskFrom, type RemarketingAsk } from "@/components/crm/RemarketingDialog";
 import { NextStepDialog, type NextStepPayload } from "@/components/crm/NextStepDialog";
 import { TaskReminderFields, type TaskReminderPreviewDTO } from "@/components/crm/TaskReminderFields";
 import { reminderStatusLabel, type TaskReminderChannel } from "@/lib/crm-task-reminders";
@@ -742,29 +743,43 @@ function StageBar({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  /** A refused move into Re-marketing, and the stage it was for. */
+  const [parkAsk, setParkAsk] = useState<(RemarketingAsk & { statusId: string }) | null>(null);
   const active = statuses.filter((s) => s.kind === "active");
   const currentIdx = active.findIndex((s) => s.id === lead.status.id);
   const isEndState = lead.status.kind === "won" || lead.status.kind === "lost";
 
-  async function setStatus(statusId: string) {
+  async function setStatus(statusId: string, stageNote?: string) {
     if (!canEdit || busy || statusId === lead.status.id) return;
     setBusy(true);
     const res = await fetch(`/api/crm/leads/${lead.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ statusId }),
+      body: JSON.stringify({ statusId, stageNote }),
     });
     setBusy(false);
     if (res.ok) {
+      setParkAsk(null);
       router.refresh();
       return;
     }
-    const j = (await res.json().catch(() => null)) as { error?: string } | null;
+    const j = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+    const ask = remarketingAskFrom(j);
+    setParkAsk(ask && { ...ask, statusId });
     if (j?.error === QUALITY_REQUIRED_CODE) onQualityRequired("overdue");
   }
 
   return (
     <div className="bg-surface-container-lowest border border-outline-variant rounded-xl shadow-sm p-md flex flex-wrap items-center gap-xs">
+      {parkAsk && (
+        <RemarketingDialog
+          key={parkAsk.kind}
+          ask={parkAsk}
+          busy={busy}
+          onClose={() => setParkAsk(null)}
+          onSubmit={(note) => void setStatus(parkAsk.statusId, note)}
+        />
+      )}
       {active.map((s, i) => {
         const reached = !isEndState && currentIdx >= 0 && i <= currentIdx;
         const isCurrent = !isEndState && i === currentIdx;
@@ -882,6 +897,8 @@ function SummaryCard({
   }
 
   // Live age preview from the entered DOB (auto-derived; never sent to the server).
+  /** A refused move into Re-marketing: what is missing, or the reason to give. */
+  const [parkAsk, setParkAsk] = useState<RemarketingAsk | null>(null);
   const draftAge = ageFromDob(draft.dob || null, new Date());
 
   // Study destination only applies to the Study Abroad service.
@@ -901,7 +918,7 @@ function SummaryCard({
       ? qualityGate(qualitySubjectOf(lead), { actorId: userId, now: new Date(), nextStage })
       : null;
 
-  async function save() {
+  async function save(stageNote?: string) {
     setError(null);
     if (!draft.candidateName.trim()) {
       setError("Name is required.");
@@ -942,6 +959,7 @@ function SummaryCard({
       if (changed(k) || along) body[k] = full[k];
     }
     if (qualityAsk) body.quality = qualityPayload(quality);
+    if (stageNote) body.stageNote = stageNote;
     if (!Object.keys(body).length) {
       setEditing(false);
       return;
@@ -954,10 +972,13 @@ function SummaryCard({
     });
     setBusy(false);
     if (!res.ok) {
-      const j = (await res.json().catch(() => ({}))) as { message?: string };
-      setError(j.message || "Failed to save changes.");
+      const j = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      const ask = remarketingAskFrom(j);
+      setParkAsk(ask);
+      if (!ask) setError(j.message || "Failed to save changes.");
       return;
     }
+    setParkAsk(null);
     setEditing(false);
     router.refresh();
   }
@@ -965,6 +986,15 @@ function SummaryCard({
   return (
     <div className={cardCls}>
       <div className="flex items-center justify-between">
+        {parkAsk && (
+          <RemarketingDialog
+            key={parkAsk.kind}
+            ask={parkAsk}
+            busy={busy}
+            onClose={() => setParkAsk(null)}
+            onSubmit={(note) => void save(note)}
+          />
+        )}
         <CardHeading icon="person" color="#6366f1">Summary</CardHeading>
         {canEdit && !editing && (
           <button
@@ -1184,7 +1214,7 @@ function SummaryCard({
             <button type="button" className={secondaryBtn} disabled={busy} onClick={() => setEditing(false)}>
               Cancel
             </button>
-            <button type="button" className={primaryBtn} disabled={busy} onClick={save}>
+            <button type="button" className={primaryBtn} disabled={busy} onClick={() => void save()}>
               {busy ? "Saving…" : "Save"}
             </button>
           </div>

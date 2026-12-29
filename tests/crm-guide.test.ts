@@ -46,6 +46,7 @@ const FACTS: GuideFacts = {
   remarketingCapDays: 60,
   followUpCapOn: false,
   remarketingCapOn: false,
+  remarketingRuleOn: true,
   remarketingOn: true,
   remarketingOffsets: [5, 19, 33, 45],
   waChaseOn: true,

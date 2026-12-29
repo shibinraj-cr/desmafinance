@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MultiSelect } from "@/components/MultiSelect";
+import { RemarketingDialog, remarketingAskFrom, type RemarketingAsk } from "@/components/crm/RemarketingDialog";
 import Link from "next/link";
 import { WaComposer, type WaTemplateOpt } from "@/components/crm/WaComposer";
 import { WaAttachment } from "@/components/crm/WaAttachment";
@@ -1288,6 +1289,8 @@ function LeadFields({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [rating, setRating] = useState(false);
+  /** A refused move into Re-marketing, and the save to repeat once a reason is given. */
+  const [parkAsk, setParkAsk] = useState<(RemarketingAsk & { patch: Record<string, unknown> }) | null>(null);
 
   // Re-seed when the conversation changes; the component is reused across threads.
   useEffect(() => {
@@ -1296,6 +1299,7 @@ function LeadFields({
     setQualOther(lead.qualificationOther ?? "");
     setError(null);
     setSaved(null);
+    setParkAsk(null);
   }, [lead.id, lead.candidateName, lead.email, lead.qualificationOther]);
 
   async function save(patch: Record<string, unknown>, what: string) {
@@ -1309,10 +1313,13 @@ function LeadFields({
     }).catch(() => null);
     setBusy(false);
     if (!res?.ok) {
-      const d = res ? ((await res.json().catch(() => null)) as { message?: string } | null) : null;
-      setError(d?.message ?? "That didn’t save.");
+      const d = res ? ((await res.json().catch(() => null)) as { message?: string; error?: string } | null) : null;
+      const ask = remarketingAskFrom(d);
+      setParkAsk(ask && { ...ask, patch });
+      if (!ask) setError(d?.message ?? "That didn’t save.");
       return;
     }
+    setParkAsk(null);
     setSaved(`${what} saved`);
     onSaved();
   }
@@ -1360,6 +1367,15 @@ function LeadFields({
     <div className="space-y-sm">
       {error && <p className="text-label-sm text-error">{error}</p>}
       {saved && <p className="text-label-sm text-primary">{saved}</p>}
+      {parkAsk && (
+        <RemarketingDialog
+          key={parkAsk.kind}
+          ask={parkAsk}
+          busy={busy}
+          onClose={() => setParkAsk(null)}
+          onSubmit={(note) => void save({ ...parkAsk.patch, stageNote: note }, "Stage")}
+        />
+      )}
 
       {/* Text fields commit on blur rather than per keystroke — a PATCH per
           character would be a write storm, and Enter alone would miss the very

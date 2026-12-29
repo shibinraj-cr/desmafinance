@@ -4,6 +4,7 @@
 import { prisma } from "./prisma";
 import { ABANDONED_DAYS, FIRST_RESPONSE_SLA_HOURS, SLA_THRESHOLD_DAYS, STUCK_DAYS, UPCOMING_TASK_MAX_DAYS } from "./crm-team";
 import { FOLLOW_UP_CAP_DAYS, FOLLOW_UP_REVIEW_DAYS, REMARKETING_CAP_DAYS, getLifecycleConfig } from "./crm-lifecycle";
+import { isRemarketingRuleOn } from "./crm-remarketing-rule-data";
 import { getRemarketingConfig } from "./crm-remarketing";
 import { getWaChaseConfig } from "./crm-wa-chase-data";
 import { OPENING_FIELDS, describeChaseFields } from "./crm-wa-chase";
@@ -12,7 +13,7 @@ import { LOST_STATUS_CODES } from "./crm-reinquiry";
 import { CRM_GUIDE_MODULE_ID, crmGuideQuiz, type GuideFacts } from "./crm-guide";
 
 export async function loadCrmGuideFacts(): Promise<GuideFacts> {
-  const [stages, statuses, reasons, lifecycle, remarketing, waChase] = await Promise.all([
+  const [stages, statuses, reasons, lifecycle, remarketing, waChase, remarketingRuleOn] = await Promise.all([
     prisma.crmLeadStatus.findMany({
       where: { active: true },
       orderBy: [{ displayOrder: "asc" }, { label: "asc" }],
@@ -27,6 +28,7 @@ export async function loadCrmGuideFacts(): Promise<GuideFacts> {
     getLifecycleConfig(),
     getRemarketingConfig(),
     getWaChaseConfig(),
+    isRemarketingRuleOn(),
   ]);
   const waChaseTarget = waChase.targetStatusId
     ? await prisma.crmLeadStatus.findUnique({ where: { id: waChase.targetStatusId }, select: { label: true } })
@@ -63,6 +65,7 @@ export async function loadCrmGuideFacts(): Promise<GuideFacts> {
     remarketingCapDays: REMARKETING_CAP_DAYS,
     followUpCapOn: lifecycle.followUpEnabled,
     remarketingCapOn: lifecycle.remarketingEnabled,
+    remarketingRuleOn,
     remarketingOn: remarketing.enabled,
     remarketingOffsets: remarketing.offsets,
     // Only live counts: in shadow nothing reaches candidates, so BDEs need not know.

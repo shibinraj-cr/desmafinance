@@ -4,6 +4,7 @@ import { withApiHandler } from "@/lib/api";
 import { unauthorized, forbidden, badRequest, notFound } from "@/lib/http-error";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { getCrmAccess } from "@/lib/crm-rbac";
+import { setRemarketingRule } from "@/lib/crm-remarketing-rule-data";
 import { extendFollowUp, runLifecycleSweep, saveLifecycleConfig } from "@/lib/crm-lifecycle";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +30,7 @@ export const GET = withApiHandler(async (req: Request) => {
 });
 
 const PostSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("save"), followUpEnabled: z.boolean(), remarketingEnabled: z.boolean() }),
+  z.object({ action: z.literal("save"), followUpEnabled: z.boolean(), remarketingEnabled: z.boolean(), entryRuleOn: z.boolean().optional() }),
   z.object({ action: z.literal("run") }),
   z.object({ action: z.literal("extend"), leadId: z.string().min(1), reason: z.string().trim().min(3).max(300) }),
 ]);
@@ -42,6 +43,7 @@ export const POST = withApiHandler(async (req: Request) => {
 
   if (body.action === "save") {
     const config = await saveLifecycleConfig(body, userId);
+    if (body.entryRuleOn !== undefined) await setRemarketingRule(body.entryRuleOn, userId);
     return NextResponse.json({ config });
   }
   if (body.action === "run") {

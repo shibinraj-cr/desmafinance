@@ -23,6 +23,8 @@ import { leadEnrollment } from "@/lib/crm-enrollment";
 import { REMARKETING_STATUS_CODE } from "@/lib/crm-reinquiry";
 import { assignLeadTo } from "@/lib/crm-assign";
 import { QualityInputSchema, resolveQualityChange, type QualityChange } from "@/lib/crm-lead-quality-data";
+import { entersParking, REMARKETING_NOTE_MAX } from "@/lib/crm-remarketing-rule";
+import { assertMayPark } from "@/lib/crm-remarketing-rule-data";
 import { QUALITY_GATE_MESSAGE, QUALITY_REQUIRED_CODE, qualityGate } from "@/lib/crm-lead-quality";
 
 export const dynamic = "force-dynamic";
@@ -106,6 +108,8 @@ const PatchSchema = z.object({
    * it is one request that passes the quality gate below.
    */
   quality: QualityInputSchema.optional(),
+  /** Why the lead is being parked (see crm-remarketing-rule.ts). Saved as a note; ignored on any other move. */
+  stageNote: z.string().trim().max(REMARKETING_NOTE_MAX).optional(),
 });
 
 const FIELD_LABELS: Record<string, string> = {
@@ -353,6 +357,19 @@ export const PATCH = withApiHandler(async (req: Request, { params }: Ctx) => {
     if (gate) throw unprocessable(QUALITY_GATE_MESSAGE[gate], QUALITY_REQUIRED_CODE);
   }
 
+  // Re-marketing is for leads that had a fair chance first. Binds consultants;
+  // whoever may move any lead (admins, the Marketing Admin) is exempt.
+  const parking =
+    !!statusCodeChange && !!statusChange &&
+    entersParking(existing.status, { code: statusCodeChange.toCode, label: statusChange.to });
+  if (parking && !access.canBulkStatus) {
+    await assertMayPark({ lead: existing, userId, stageLabel: statusChange!.to, note: d.stageNote });
+  }
+  // Written with the stage itself, so a parked lead can't be left without its reason.
+  if (parking && d.stageNote) {
+    update.notes = { create: { authorId: userId, body: `Moved to ${statusChange!.to}: ${d.stageNote}` } };
+  }
+
   if (Object.keys(update).length === 0) {
     const unchanged = await prisma.lead.findUnique({ where: { id: params.id }, include: leadRowInclude });
     return NextResponse.json({ lead: serializeLead(unchanged!) });
@@ -385,6 +402,9 @@ export const PATCH = withApiHandler(async (req: Request, { params }: Ctx) => {
       summary: `Status changed: ${statusChange.from} → ${statusChange.to}`,
       metadata: statusChange,
     });
+    if (parking && d.stageNote) {
+      await recordLeadActivity({ leadId: updated.id, actorId: userId, type: "NOTE_ADDED", summary: "Added a note" });
+    }
   }
   if (Object.keys(fieldDiff).length > 0) {
     const fields = Object.keys(fieldDiff)
