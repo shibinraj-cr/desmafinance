@@ -20,7 +20,7 @@ import { openAppLauncher } from "@/components/AppLauncher";
 import { newsBadgeLabel } from "@/lib/news/constants";
 import { useWaLiveCount, type WaLiveCounts } from "@/components/wa-live-count";
 
-/** Hover text for the WhatsApp badge: what the number is, and the desk behind it. */
+/** Hover text for the Inbox badge: what the number is, and the desk behind it. */
 function waBadgeTitle(wa: WaLiveCounts | null): string | undefined {
   if (!wa || wa.waiting === 0) return undefined;
   return `${wa.waiting} waiting on a reply · ${wa.count} open chats`;
