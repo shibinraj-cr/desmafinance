@@ -41,6 +41,7 @@ import {
   WABIS_REMARKETING_ENABLED_KEY,
   WA_LEAD_ASSIGNED_CLOUD_KEY,
 } from "./app-settings";
+import { WA_CHASE_MODE_KEY, parseWaChaseMode } from "./crm-wa-chase";
 import { cloudProvider, isCloudConfigured, renderTemplatePreview } from "./wa/cloud-provider";
 import { findOrCreateConversationForLead } from "./wa/mirror";
 import { markAutomatedSend } from "./wa/reply-state";
@@ -265,6 +266,22 @@ async function leadOptedOut(leadId: string): Promise<boolean> {
   return lead.phoneE164 ? isPhoneOptedOut(lead.phoneE164).catch(() => false) : false;
 }
 
+/**
+ * Did the details auto-ask message this candidate in the last day, and is it
+ * still waiting on (or answering) her? Best-effort: an error never blocks the intro.
+ */
+async function detailsAskActive(leadId: string): Promise<boolean> {
+  // Switched off (by an admin or the breaker), it is talking to nobody: the
+  // intro goes as it always did.
+  const mode = parseWaChaseMode(await getSetting(WA_CHASE_MODE_KEY).catch(() => null));
+  if (mode !== "live") return false;
+  const since = new Date(Date.now() - 24 * 3_600_000);
+  const n = await prisma.waDetailsChase
+    .count({ where: { leadId, status: { in: ["running", "replied"] }, lastSentAt: { gte: since } } })
+    .catch(() => 0);
+  return n > 0;
+}
+
 export function leadAssignedSkipReason(opts: {
   /**
    * The candidate asked us to stop messaging (`Lead.whatsappOptedOutAt` set).
@@ -272,6 +289,13 @@ export function leadAssignedSkipReason(opts: {
    * no service, tier or roster setting may override it.
    */
   candidateOptedOut?: boolean | null;
+  /**
+   * The WhatsApp details auto-ask is talking to this candidate right now
+   * (src/lib/crm-wa-chase.ts). A second automated opener minutes after the
+   * first reads as two robots; the chase's thank-you already says a counsellor
+   * will call.
+   */
+  detailsAskActive?: boolean | null;
   isStudyAbroad: boolean | null | undefined;
   /**
    * The system assigned this lead under a lead sheet's tab rule whose service is
@@ -286,6 +310,9 @@ export function leadAssignedSkipReason(opts: {
 }): string | null {
   if (opts.candidateOptedOut) {
     return "the candidate has opted out of WhatsApp messages";
+  }
+  if (opts.detailsAskActive) {
+    return "the WhatsApp details auto-ask is already talking to this candidate";
   }
   if (opts.isStudyAbroad) {
     return "this lead's service is Study Abroad, which has its own separate intro (not this template)";
@@ -927,7 +954,11 @@ export async function enqueueLeadAssignedWebhook(opts: {
   assigneeIntroEnabled: boolean | null | undefined;
 }): Promise<void> {
   try {
-    const skipReason = leadAssignedSkipReason({ ...opts, candidateOptedOut: await leadOptedOut(opts.leadId) });
+    const skipReason = leadAssignedSkipReason({
+      ...opts,
+      candidateOptedOut: await leadOptedOut(opts.leadId),
+      detailsAskActive: await detailsAskActive(opts.leadId),
+    });
     if (skipReason) {
       await prisma.crmWebhookDelivery
         .create({

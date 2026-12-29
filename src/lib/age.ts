@@ -118,7 +118,11 @@ export function parseDobCell(v: unknown): Date | null {
   return null;
 }
 
-function utcDate(year: number, month1: number, day: number): Date | null {
+/**
+ * UTC-midnight Date for a calendar day (month 1-based), or null when that day
+ * does not exist (31/02, 29/02 in a non-leap year, month 13).
+ */
+export function utcDate(year: number, month1: number, day: number): Date | null {
   const dt = new Date(Date.UTC(year, month1 - 1, day));
   if (Number.isNaN(dt.getTime())) return null;
   // Reject overflow (e.g. 31/02 → Mar 3) so a malformed date isn't silently accepted.

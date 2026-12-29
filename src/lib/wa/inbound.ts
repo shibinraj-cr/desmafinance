@@ -57,6 +57,12 @@ export type WaInboundMessage = {
   buttonPayload?: string | null;
   /** The wamid of OUR message this one answers (Meta's `context.id`). */
   contextId?: string | null;
+  /**
+   * Which of our numbers it was sent to — Meta's `value.metadata.phone_number_id`
+   * on the native envelope. Null from a relay that doesn't say. The details
+   * auto-ask answers only on the number it sends from (src/lib/crm-wa-chase.ts).
+   */
+  receivedOn?: string | null;
 };
 
 /**
@@ -337,6 +343,9 @@ export function extractInboundMessages(body: unknown): WaInboundMessage[] {
   if (!b) return [];
 
   const raw: Record<string, unknown>[] = [];
+  // The receiving number of each native message, by object identity — the
+  // metadata sits on the envelope, not on the message.
+  const receivedOn = new Map<Record<string, unknown>, string>();
 
   // Native Meta envelope, batched: entry[].changes[].value.messages[]
   const entries = Array.isArray(b.entry) ? (b.entry as unknown[]) : [];
@@ -347,9 +356,14 @@ export function extractInboundMessages(body: unknown): WaInboundMessage[] {
       const change = asObject(c);
       const value = change && asObject(change.value);
       const messages = value && Array.isArray(value.messages) ? (value.messages as unknown[]) : [];
+      const metadata = value && asObject(value.metadata);
+      const numberId = metadata ? pick(metadata, "phone_number_id") : null;
       for (const m of messages) {
         const msg = asObject(m);
-        if (msg) raw.push(msg);
+        if (msg) {
+          raw.push(msg);
+          if (numberId) receivedOn.set(msg, numberId);
+        }
       }
     }
   }
@@ -376,7 +390,7 @@ export function extractInboundMessages(body: unknown): WaInboundMessage[] {
 
   return raw
     .filter((r) => !isStatusCallback(r))
-    .map(readMessage)
+    .map((r) => ({ ...readMessage(r), receivedOn: receivedOn.get(r) ?? null }))
     .filter((m) => !!m.from && !isReactionRemoved(m));
 }
 
