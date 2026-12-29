@@ -149,6 +149,13 @@ export type GuideChange = { date: string; section: string; title: string; detail
 export const CRM_GUIDE_CHANGES: GuideChange[] = [
   {
     date: "2026-12-29",
+    section: "inbox",
+    title: "The WhatsApp tab is now called Inbox",
+    detail:
+      "The left-bar tab that opens your chats is now **Inbox**, because it holds Instagram and Messenger as well as WhatsApp. Everything under it is where it was.",
+  },
+  {
+    date: "2026-12-29",
     section: "notifications",
     title: "A whole lead source can come to you",
     detail:
@@ -180,7 +187,7 @@ export const CRM_GUIDE_CHANGES: GuideChange[] = [
     section: "lead-check",
     title: "Lead Check",
     detail:
-      "About a day after a lead is assigned to you, DESMA's WhatsApp asks the candidate whether you contacted them, with three buttons: **Satisfied**, **Need more info**, **Not contacted**. **Not contacted** alerts you and the managers and adds a **Call now** task. See your candidates' answers under CRM → **WhatsApp** → **Lead Check**, call back anyone in **Needs action**, then click **Mark handled**.",
+      "About a day after a lead is assigned to you, DESMA's WhatsApp asks the candidate whether you contacted them, with three buttons: **Satisfied**, **Need more info**, **Not contacted**. **Not contacted** alerts you and the managers and adds a **Call now** task. See your candidates' answers under CRM → **Inbox** → **Lead Check**, call back anyone in **Needs action**, then click **Mark handled**.",
   },
   {
     date: "2026-12-01",
