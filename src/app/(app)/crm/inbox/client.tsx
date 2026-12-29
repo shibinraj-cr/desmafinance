@@ -6,6 +6,8 @@ import Link from "next/link";
 import { WaComposer, type WaTemplateOpt } from "@/components/crm/WaComposer";
 import { WaAttachment } from "@/components/crm/WaAttachment";
 import { WaMessageText } from "@/components/crm/WaMessageText";
+import { DM_CHANNEL_NAME, DmBubble, DmComposer, type DmMessage } from "@/components/crm/DmThread";
+import { mergeInboxLists } from "@/lib/inbox-merge";
 import { statusTooltip } from "@/lib/wa/status-label";
 import { fromIstWallClock, istDayKeyFrom } from "@/lib/dates";
 import { isOtherQualification, qualificationText, QUALIFICATION_OTHER_MAX, daysInStatus } from "@/lib/crm";
@@ -13,16 +15,51 @@ import { leadQualityMeta, type LeadQualityRating, type QualityReasonOpt } from "
 import { LeadQualityDialog, QualityPill, qualityDraftFrom } from "@/components/crm/LeadQualityPicker";
 
 /**
- * The three-pane inbox: conversation list | thread | lead context.
+ * The three-pane inbox: conversation list | thread | lead context — WhatsApp,
+ * Instagram and Messenger together.
+ *
+ * The channels stay separate underneath (different tables, different sending
+ * rules) and meet only here: two lists fetched side by side and merged, and one
+ * thread pane that swaps its bubbles and send box by channel.
  *
  * The right-hand rail is the whole argument for reading WhatsApp here instead of
  * in Wabis — stage, service, source and temperature sitting beside the message
  * being answered. Without it this is a worse WhatsApp client.
  */
 
+type Channel = "whatsapp" | "instagram" | "messenger";
+type ChannelTab = "all" | Channel;
+
+/** One open chat. WhatsApp and DM ids come from different tables, so an id alone is ambiguous. */
+type Selected = { kind: "wa" | "dm"; id: string };
+
+const chatUrl = (s: Selected) => `/api/crm/${s.kind}/conversations/${s.id}`;
+
+const CHANNEL_TABS: { key: ChannelTab; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "whatsapp", label: "WhatsApp" },
+  { key: "instagram", label: "Instagram" },
+  { key: "messenger", label: "Messenger" },
+];
+
+const CHANNEL_META: Record<Channel, { label: string; cls: string }> = {
+  whatsapp: { label: "WhatsApp", cls: "bg-emerald-500/15 text-emerald-700" },
+  instagram: { label: "Instagram", cls: "bg-pink-500/15 text-pink-700" },
+  messenger: { label: "Messenger", cls: "bg-blue-500/15 text-blue-700" },
+};
+
+type Counts = { needsReply: number; autoReplied: number; unread: number; unassigned: number };
+/** Rows per channel, and how many more each "Show more" asks for. The APIs stop at MAX_ROWS. */
+const PAGE_SIZE = 50;
+const MAX_ROWS = 500;
+
+const NO_COUNTS: Counts = { needsReply: 0, autoReplied: 0, unread: 0, unassigned: 0 };
+
 type InboxRow = {
   id: string;
-  phoneE164: string;
+  channel: Channel;
+  /** The lead's name, else the number or handle. */
+  title: string;
   status: string;
   unreadCount: number;
   lastMessageAt: string | null;
@@ -57,7 +94,14 @@ type ThreadMessage = {
 
 type Thread = {
   id: string;
-  phoneE164: string;
+  channel: Channel;
+  title: string;
+  /** WhatsApp only. */
+  phoneE164: string | null;
+  /** Instagram only. */
+  username: string | null;
+  /** DMs only: what the candidate has given so far, for a chat with no lead yet. */
+  contact: { name: string | null; email: string | null; phone: string | null } | null;
   status: string;
   awaitingReply: boolean;
   lastInboundAt: string | null;
@@ -93,7 +137,9 @@ type Thread = {
     qualificationLabel: string | null;
   } | null;
   assignedTo: { id: string; name: string } | null;
+  /** Exactly one of the two is filled, by channel. */
   messages: ThreadMessage[];
+  dmMessages: DmMessage[];
   truncated: boolean;
   duplicates: LeadDuplicate[];
   activity: { id: string; type: string; summary: string | null; occurredAt: string; actorName: string | null }[];
@@ -193,6 +239,9 @@ function windowLeft(sessionExpiresAt: string | null): string | null {
 export function InboxClient({
   initialFilter,
   initialConversationId,
+  initialDmId,
+  initialChannel,
+  dmConnected,
   mirrorEnabled,
   providerLabel,
   canSendText,
@@ -207,6 +256,12 @@ export function InboxClient({
   initialFilter: string | null;
   /** From ?conversation= — opens one thread directly. */
   initialConversationId: string | null;
+  /** From ?dm= — opens one Instagram / Messenger chat. */
+  initialDmId: string | null;
+  /** From ?channel= — which tab to land on. */
+  initialChannel: string | null;
+  /** Whether replies can be sent on Instagram and Messenger. */
+  dmConnected: boolean;
   mirrorEnabled: boolean;
   providerLabel: string;
   canSendText: boolean;
@@ -229,24 +284,88 @@ export function InboxClient({
   // "" = all threads; "__any__" = any broadcast reply; else one campaign name.
   const [campaign, setCampaign] = useState<string>("");
   const [campaigns, setCampaigns] = useState<string[]>([]);
+  const [channel, setChannel] = useState<ChannelTab>(
+    CHANNEL_TABS.some((t) => t.key === initialChannel) ? (initialChannel as ChannelTab) : "all",
+  );
   const [rows, setRows] = useState<InboxRow[]>([]);
-  const [counts, setCounts] = useState({ needsReply: 0, autoReplied: 0, unread: 0, unassigned: 0 });
+  const [hasMore, setHasMore] = useState(false);
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [counts, setCounts] = useState<Record<Channel, Counts>>({
+    whatsapp: NO_COUNTS,
+    instagram: NO_COUNTS,
+    messenger: NO_COUNTS,
+  });
   const [listLoading, setListLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(initialConversationId);
+  /** Which half of the list couldn't be loaded, so a gap is never read as "nothing there". */
+  const [listError, setListError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Selected | null>(
+    initialConversationId
+      ? { kind: "wa", id: initialConversationId }
+      : initialDmId
+        ? { kind: "dm", id: initialDmId }
+        : null,
+  );
+  // Switching tabs quickly leaves several requests in flight; only the newest
+  // may paint, or a slow "All" lands on top of "Instagram".
+  const listSeq = useRef(0);
 
   const loadList = useCallback(async () => {
+    const seq = ++listSeq.current;
     setListLoading(true);
-    const qs = new URLSearchParams({ filter });
+    const qs = new URLSearchParams({ filter, limit: String(limit) });
     if (search.trim()) qs.set("q", search.trim());
     for (const o of owner) qs.append("owner", o);
-    if (campaign) qs.set("campaign", campaign);
-    const res = await fetch(`/api/crm/wa/conversations?${qs}`).catch(() => null);
+    const waQs = new URLSearchParams(qs);
+    if (campaign) waQs.set("campaign", campaign);
+    const dmQs = new URLSearchParams(qs);
+    if (channel === "instagram" || channel === "messenger") dmQs.set("channel", channel);
+
+    const get = async <T,>(url: string): Promise<T | null> => {
+      const res = await fetch(url).catch(() => null);
+      return res?.ok ? ((await res.json().catch(() => null)) as T | null) : null;
+    };
+    // Both, whichever tab is open: every tab shows what is waiting behind it.
+    const [wa, dm] = await Promise.all([
+      get<{
+        conversations: (Omit<InboxRow, "channel" | "title"> & { phoneE164: string })[];
+        nextCursor: string | null;
+        counts: Counts;
+        campaigns?: string[];
+      }>(`/api/crm/wa/conversations?${waQs}`),
+      get<{ conversations: InboxRow[]; hasMore: boolean; counts: { instagram: Counts; messenger: Counts } }>(
+        `/api/crm/dm/conversations?${dmQs}`,
+      ),
+    ]);
+    if (seq !== listSeq.current) return;
     setListLoading(false);
-    if (!res?.ok) return;
-    const d = (await res.json()) as { conversations: InboxRow[]; counts: typeof counts; campaigns?: string[] };
-    setRows(d.conversations);
-    setCounts(d.counts);
-    const nextCampaigns = d.campaigns ?? [];
+
+    const showWa = channel === "all" || channel === "whatsapp";
+    // A broadcast campaign is a WhatsApp send, so choosing one leaves no DMs.
+    const showDm = channel !== "whatsapp" && !campaign;
+    const failed = [showWa && !wa ? "WhatsApp" : null, showDm && !dm ? "Instagram and Messenger" : null].filter(Boolean);
+    setListError(failed.length ? `Couldn’t load ${failed.join(" or ")} chats. Refresh to try again.` : null);
+
+    const merged = mergeInboxLists<InboxRow>([
+      ...(showWa && wa
+        ? [
+            {
+              rows: wa.conversations.map((c) => ({
+                ...c,
+                channel: "whatsapp" as const,
+                title: c.lead?.candidateName || c.phoneE164,
+              })),
+              hasMore: !!wa.nextCursor,
+            },
+          ]
+        : []),
+      ...(showDm && dm ? [{ rows: dm.conversations, hasMore: dm.hasMore }] : []),
+    ]);
+    setRows(merged.rows);
+    setHasMore(merged.hasMore);
+    setCounts((prev) => ({ whatsapp: wa?.counts ?? prev.whatsapp, ...(dm?.counts ?? { instagram: prev.instagram, messenger: prev.messenger }) }));
+
+    if (!wa) return;
+    const nextCampaigns = wa.campaigns ?? [];
     setCampaigns(nextCampaigns);
     // If the selected campaign is no longer offered (its last visible thread was
     // reassigned/closed, so the dropdown would vanish), fall back to All — the
@@ -254,7 +373,34 @@ export function InboxClient({
     // the user on an empty, uncontrollable filter.
     if (campaign && campaign !== "__any__" && !nextCampaigns.includes(campaign)) setCampaign("");
     else if (campaign === "__any__" && nextCampaigns.length === 0) setCampaign("");
-  }, [filter, search, owner, campaign]);
+  }, [filter, search, owner, campaign, channel, limit]);
+
+  // A save or send can finish after the tab or filter has changed. It must
+  // reload the list on screen now, not the one that was there when it started.
+  const latestLoad = useRef(loadList);
+  useEffect(() => {
+    latestLoad.current = loadList;
+  }, [loadList]);
+  const reloadList = useCallback(() => void latestLoad.current(), []);
+
+  // A different list starts from the top again.
+  useEffect(() => setLimit(PAGE_SIZE), [filter, search, owner, campaign, channel]);
+
+  function pickChannel(next: ChannelTab) {
+    setChannel(next);
+    // The campaign filter is hidden on the DM tabs; left set, it would empty them.
+    if (next === "instagram" || next === "messenger") setCampaign("");
+  }
+
+  const shownCounts = (channel === "all" ? ((campaign ? ["whatsapp"] : ["whatsapp", "instagram", "messenger"]) as Channel[]) : [channel]).reduce<Counts>(
+    (sum, c) => ({
+      needsReply: sum.needsReply + counts[c].needsReply,
+      autoReplied: sum.autoReplied + counts[c].autoReplied,
+      unread: sum.unread + counts[c].unread,
+      unassigned: sum.unassigned + counts[c].unassigned,
+    }),
+    NO_COUNTS,
+  );
 
   // Debounced so typing in the search box does not fire a request per keystroke.
   useEffect(() => {
@@ -264,9 +410,9 @@ export function InboxClient({
 
   return (
     <div className="space-y-base">
-      {!mirrorEnabled && (
+      {!mirrorEnabled && (channel === "all" || channel === "whatsapp") && (
         <div className="rounded-xl border border-outline-variant bg-surface-container-low p-md text-body-md text-on-surface-variant">
-          <span className="font-semibold text-on-surface">The conversation mirror is off.</span> Existing threads are
+          <span className="font-semibold text-on-surface">The WhatsApp conversation mirror is off.</span> Existing threads are
           shown, but new messages are not being stored. Turn it on in CRM → Settings → Integrations.
         </div>
       )}
@@ -274,24 +420,40 @@ export function InboxClient({
       <div className="grid grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)_300px] gap-base h-[calc(100vh-200px)]">
         <ConversationList
           rows={rows}
-          counts={counts}
+          hasMore={hasMore}
+          onMore={limit < MAX_ROWS ? () => setLimit((n) => n + PAGE_SIZE) : null}
+          error={listError}
+          channel={channel}
+          onChannel={pickChannel}
+          waiting={{
+            // A campaign is WhatsApp only, so its "All" has no DMs to count.
+            all: counts.whatsapp.needsReply + (campaign ? 0 : counts.instagram.needsReply + counts.messenger.needsReply),
+            whatsapp: counts.whatsapp.needsReply,
+            instagram: counts.instagram.needsReply,
+            messenger: counts.messenger.needsReply,
+          }}
+          counts={shownCounts}
           loading={listLoading}
           filter={filter}
           onFilter={setFilter}
           search={search}
           onSearch={setSearch}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
+          selectedId={selected?.id ?? null}
+          onSelect={(r) => setSelected({ kind: r.channel === "whatsapp" ? "wa" : "dm", id: r.id })}
           canFilterByOwner={canFilterByOwner}
           bdes={bdes}
           owner={owner}
           onOwner={setOwner}
           campaign={campaign}
           onCampaign={setCampaign}
-          campaigns={campaigns}
+          campaigns={channel === "instagram" || channel === "messenger" ? [] : campaigns}
         />
         <ThreadPane
-          conversationId={selectedId}
+          // Keyed on the chat: switching remounts the pane, so a slow answer for
+          // the last chat can never paint over — or be replied to as — this one.
+          key={selected ? `${selected.kind}:${selected.id}` : "none"}
+          selected={selected}
+          dmConnected={dmConnected}
           providerLabel={providerLabel}
           canSendText={canSendText}
           canSendTemplate={canSendTemplate}
@@ -299,7 +461,7 @@ export function InboxClient({
           templates={templates}
           bdes={bdes}
           masters={masters}
-          onChanged={loadList}
+          onChanged={reloadList}
         />
       </div>
     </div>
@@ -308,6 +470,12 @@ export function InboxClient({
 
 function ConversationList({
   rows,
+  hasMore,
+  onMore,
+  error,
+  channel,
+  onChannel,
+  waiting,
   counts,
   loading,
   filter,
@@ -325,14 +493,22 @@ function ConversationList({
   campaigns,
 }: {
   rows: InboxRow[];
-  counts: { needsReply: number; autoReplied: number; unread: number; unassigned: number };
+  hasMore: boolean;
+  /** Null once the list is as long as it gets. */
+  onMore: (() => void) | null;
+  error: string | null;
+  channel: ChannelTab;
+  onChannel: (c: ChannelTab) => void;
+  /** Chats needing a reply, per tab. */
+  waiting: Record<ChannelTab, number>;
+  counts: Counts;
   loading: boolean;
   filter: string;
   onFilter: (f: string) => void;
   search: string;
   onSearch: (s: string) => void;
   selectedId: string | null;
-  onSelect: (id: string) => void;
+  onSelect: (row: InboxRow) => void;
   canFilterByOwner: boolean;
   bdes: BdeOpt[];
   owner: string[];
@@ -344,11 +520,31 @@ function ConversationList({
   return (
     <div className="flex flex-col rounded-xl border border-outline-variant bg-surface-container-lowest overflow-hidden">
       <div className="p-sm border-b border-outline-variant space-y-sm">
+        <div role="group" aria-label="Channel" className="grid grid-cols-4 rounded-lg border border-outline-variant overflow-hidden">
+          {CHANNEL_TABS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              aria-pressed={channel === t.key}
+              onClick={() => onChannel(t.key)}
+              title={waiting[t.key] > 0 ? `${waiting[t.key]} waiting on a reply` : undefined}
+              className={
+                "min-w-0 px-[2px] py-xs text-[11px] leading-tight font-semibold transition " +
+                (channel === t.key
+                  ? "bg-primary text-on-primary"
+                  : "bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low")
+              }
+            >
+              <span className="block truncate">{t.label}</span>
+              <span className="block tabular-nums opacity-80">{waiting[t.key]}</span>
+            </button>
+          ))}
+        </div>
         <input
           type="search"
           value={search}
           onChange={(e) => onSearch(e.target.value)}
-          placeholder="Search name or number…"
+          placeholder="Search name, number or @username…"
           className="w-full h-9 px-md rounded-lg border border-outline-variant bg-surface-container-lowest text-label-sm focus:border-primary outline-none"
         />
         {/* Oversight-only: lets admin/Suhaina check one consultant's thread
@@ -413,14 +609,15 @@ function ConversationList({
 
       <div className="flex-1 overflow-auto scrollbar-thin">
         {loading && <p className="p-lg text-center text-label-sm text-on-surface-variant">Loading…</p>}
-        {!loading && rows.length === 0 && (
+        {error && <p className="px-md py-sm text-label-sm text-error border-b border-outline-variant">{error}</p>}
+        {!loading && !error && rows.length === 0 && (
           <p className="p-lg text-center text-label-sm text-on-surface-variant">No conversations here.</p>
         )}
         {rows.map((r) => (
           <button
-            key={r.id}
+            key={`${r.channel}:${r.id}`}
             type="button"
-            onClick={() => onSelect(r.id)}
+            onClick={() => onSelect(r)}
             className={
               "w-full text-left px-md py-sm border-b border-outline-variant/60 transition " +
               (selectedId === r.id ? "bg-primary/10" : "hover:bg-surface-container-low")
@@ -428,7 +625,7 @@ function ConversationList({
           >
             <div className="flex items-baseline justify-between gap-xs">
               <span className="text-body-md font-semibold text-on-surface truncate">
-                {r.lead?.candidateName || r.phoneE164}
+                {r.title}
               </span>
               <span className="text-label-sm text-on-surface-variant shrink-0 tabular-nums">
                 {fmtRelative(r.lastMessageAt)}
@@ -447,7 +644,14 @@ function ConversationList({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-xs mt-xs">
+            <div className="flex flex-wrap items-center gap-xs mt-xs">
+              <span
+                className={
+                  "px-[6px] h-[17px] inline-flex items-center rounded-full text-[10px] font-bold " + CHANNEL_META[r.channel].cls
+                }
+              >
+                {CHANNEL_META[r.channel].label}
+              </span>
               {r.awaitingReply && (
                 <span className="px-[6px] h-[17px] inline-flex items-center rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600">
                   awaiting reply
@@ -489,13 +693,44 @@ function ConversationList({
             </div>
           </button>
         ))}
+        {!loading && hasMore && (
+          <div className="p-md text-center text-label-sm text-on-surface-variant space-y-xs">
+            <p>Older chats aren’t shown yet.</p>
+            {onMore ? (
+              <button type="button" onClick={onMore} className="font-semibold text-primary hover:underline">
+                Show more
+              </button>
+            ) : (
+              <p>Pick a channel or search to find them.</p>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
+/** The WhatsApp API's thread, in the shape both channels share. */
+function waThread(c: Record<string, unknown>): Thread {
+  const t = c as unknown as Omit<Thread, "channel" | "title"> & { phoneE164: string };
+  return {
+    ...t,
+    channel: "whatsapp",
+    title: t.lead?.candidateName || t.phoneE164,
+    username: null,
+    contact: null,
+    dmMessages: [],
+  };
+}
+
+function dmThread(c: Record<string, unknown>): Thread {
+  const t = c as unknown as Omit<Thread, "messages" | "dmMessages" | "phoneE164"> & { messages: DmMessage[] };
+  return { ...t, phoneE164: null, messages: [], dmMessages: t.messages };
+}
+
 function ThreadPane({
-  conversationId,
+  selected,
+  dmConnected,
   providerLabel,
   canSendText,
   canSendTemplate,
@@ -505,7 +740,8 @@ function ThreadPane({
   masters,
   onChanged,
 }: {
-  conversationId: string | null;
+  selected: Selected | null;
+  dmConnected: boolean;
   providerLabel: string;
   canSendText: boolean;
   canSendTemplate: boolean;
@@ -517,24 +753,23 @@ function ThreadPane({
 }) {
   const [thread, setThread] = useState<Thread | null>(null);
   const [canAct, setCanAct] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!!selected);
   /** Text the user highlighted in the thread — the source for "use this as…". */
   const [selection, setSelection] = useState("");
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
+  const url = selected ? chatUrl(selected) : null;
+  const isDm = selected?.kind === "dm";
   const load = useCallback(async () => {
-    if (!conversationId) {
-      setThread(null);
-      return;
-    }
+    if (!url) return;
     setLoading(true);
-    const res = await fetch(`/api/crm/wa/conversations/${conversationId}`).catch(() => null);
+    const res = await fetch(url).catch(() => null);
     setLoading(false);
     if (!res?.ok) return;
-    const d = (await res.json()) as { conversation: Thread; canAct: boolean };
-    setThread(d.conversation);
+    const d = (await res.json()) as { conversation: Record<string, unknown>; canAct: boolean };
+    setThread(isDm ? dmThread(d.conversation) : waThread(d.conversation));
     setCanAct(d.canAct);
-  }, [conversationId]);
+  }, [url, isDm]);
 
   useEffect(() => {
     void load();
@@ -542,9 +777,9 @@ function ThreadPane({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [thread?.messages.length]);
+  }, [thread?.messages.length, thread?.dmMessages.length]);
 
-  if (!conversationId) {
+  if (!selected) {
     return (
       <div className="lg:col-span-2 grid place-items-center rounded-xl border border-outline-variant bg-surface-container-lowest text-on-surface-variant">
         Select a conversation.
@@ -574,11 +809,34 @@ function ThreadPane({
         <div className="px-md py-sm border-b border-outline-variant flex items-center justify-between gap-sm">
           <div className="min-w-0">
             <p className="text-body-md font-semibold text-on-surface truncate">
-              {thread.lead?.candidateName || thread.phoneE164}
+              {thread.title}
             </p>
-            <p className="text-label-sm text-on-surface-variant font-mono tabular-nums">{thread.phoneE164}</p>
+            {thread.channel === "whatsapp" ? (
+              <p className="text-label-sm text-on-surface-variant font-mono tabular-nums">{thread.phoneE164}</p>
+            ) : (
+              <p className="text-label-sm text-on-surface-variant truncate">
+                {DM_CHANNEL_NAME[thread.channel]}
+                {thread.username && (
+                  <>
+                    {" · "}
+                    <a
+                      href={`https://www.instagram.com/${encodeURIComponent(thread.username)}/`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary hover:underline"
+                    >
+                      @{thread.username}
+                    </a>
+                  </>
+                )}
+              </p>
+            )}
           </div>
-          <SessionPill sessionOpen={thread.sessionOpen} sessionExpiresAt={thread.sessionExpiresAt} />
+          <SessionPill
+            sessionOpen={thread.sessionOpen}
+            sessionExpiresAt={thread.sessionExpiresAt}
+            closedLabel={thread.channel === "whatsapp" ? "Template only" : "Window closed"}
+          />
         </div>
 
         {/* Capture-from-message. The candidate types their name, qualification
@@ -588,7 +846,7 @@ function ThreadPane({
         {thread.lead && canAct && (
           <CaptureBar
             leadId={thread.lead.id}
-            messages={thread.messages}
+            messages={thread.channel === "whatsapp" ? thread.messages : thread.dmMessages}
             selection={selection}
             currentEmail={thread.lead.email}
             onSaved={() => {
@@ -605,14 +863,17 @@ function ThreadPane({
         >
           {thread.truncated && (
             <p className="text-label-sm text-on-surface-variant text-center">
-              Showing the most recent {thread.messages.length} messages.
+              Showing the most recent {thread.messages.length + thread.dmMessages.length} messages.
             </p>
           )}
-          {thread.messages.length === 0 && (
+          {thread.messages.length + thread.dmMessages.length === 0 && (
             <p className="text-center text-on-surface-variant py-lg">No messages on this thread yet.</p>
           )}
           {thread.messages.map((m) => (
             <Bubble key={m.id} message={m} />
+          ))}
+          {thread.dmMessages.map((m) => (
+            <DmBubble key={m.id} message={m} time={fmtDateTime(m.occurredAt)} />
           ))}
           <div ref={bottomRef} />
         </div>
@@ -620,20 +881,36 @@ function ThreadPane({
         {/* Keyed on the thread so switching conversation REMOUNTS the composer.
             Without this React reuses the instance and a draft typed for one
             candidate stays in the box — and gets sent to the next one opened. */}
-        <WaComposer
-          key={thread.id}
-          conversationId={thread.id}
-          sessionOpen={thread.sessionOpen}
-          canAct={canAct}
-          canSendText={canSendText}
-          canSendTemplate={canSendTemplate}
-          providerLabel={providerLabel}
-          templates={templates}
-          onSent={() => {
-            void load();
-            onChanged();
-          }}
-        />
+        {thread.channel === "whatsapp" ? (
+          <WaComposer
+            key={thread.id}
+            conversationId={thread.id}
+            sessionOpen={thread.sessionOpen}
+            canAct={canAct}
+            canSendText={canSendText}
+            canSendTemplate={canSendTemplate}
+            providerLabel={providerLabel}
+            templates={templates}
+            onSent={() => {
+              void load();
+              onChanged();
+            }}
+          />
+        ) : (
+          <DmComposer
+            key={thread.id}
+            conversationId={thread.id}
+            channel={thread.channel}
+            sessionOpen={thread.sessionOpen}
+            hasInbound={!!thread.lastInboundAt}
+            canAct={canAct}
+            connected={dmConnected}
+            onSent={() => {
+              void load();
+              onChanged();
+            }}
+          />
+        )}
       </div>
 
       <ContextRail
@@ -651,7 +928,15 @@ function ThreadPane({
   );
 }
 
-function SessionPill({ sessionOpen, sessionExpiresAt }: { sessionOpen: boolean; sessionExpiresAt: string | null }) {
+function SessionPill({
+  sessionOpen,
+  sessionExpiresAt,
+  closedLabel,
+}: {
+  sessionOpen: boolean;
+  sessionExpiresAt: string | null;
+  closedLabel: string;
+}) {
   const left = windowLeft(sessionExpiresAt);
   if (sessionOpen && left) {
     return (
@@ -668,7 +953,7 @@ function SessionPill({ sessionOpen, sessionExpiresAt }: { sessionOpen: boolean; 
       <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
         lock_clock
       </span>
-      Template only
+      {closedLabel}
     </span>
   );
 }
@@ -741,7 +1026,7 @@ function ContextRail({
   async function patch(body: Record<string, unknown>) {
     setBusy(true);
     setError(null);
-    const res = await fetch(`/api/crm/wa/conversations/${thread.id}`, {
+    const res = await fetch(chatUrl({ kind: thread.channel === "whatsapp" ? "wa" : "dm", id: thread.id }), {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -811,9 +1096,25 @@ function ContextRail({
       ) : (
         <div className="space-y-xs">
           <p className="text-body-md font-semibold text-on-surface">No linked lead</p>
-          <p className="text-label-sm text-on-surface-variant">
-            This number isn’t in the CRM. Messages are still stored against the thread.
-          </p>
+          {thread.contact ? (
+            <>
+              <p className="text-label-sm text-on-surface-variant">
+                A lead is created by itself once they share a phone number or email.
+              </p>
+              {(["name", "phone", "email"] as const).map((k) =>
+                thread.contact?.[k] ? (
+                  <p key={k} className="text-label-sm text-on-surface">
+                    <span className="text-on-surface-variant capitalize">{k}: </span>
+                    {thread.contact[k]}
+                  </p>
+                ) : null,
+              )}
+            </>
+          ) : (
+            <p className="text-label-sm text-on-surface-variant">
+              This number isn’t in the CRM. Messages are still stored against the thread.
+            </p>
+          )}
         </div>
       )}
 
@@ -863,7 +1164,7 @@ function ContextRail({
 }
 
 /** First email address appearing in any inbound message. */
-function emailInMessages(messages: ThreadMessage[]): string | null {
+function emailInMessages(messages: { direction: string; body: string | null }[]): string | null {
   for (const m of messages) {
     if (m.direction !== "in" || !m.body) continue;
     const found = m.body.match(/[\w.+-]+@[\w-]+\.[\w.-]+/);
@@ -891,7 +1192,7 @@ function CaptureBar({
   onSaved,
 }: {
   leadId: string;
-  messages: ThreadMessage[];
+  messages: { direction: string; body: string | null }[];
   selection: string;
   currentEmail: string | null;
   onSaved: () => void;

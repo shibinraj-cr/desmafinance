@@ -116,6 +116,8 @@ model User {
   wabisEndpoints          WabisWebhookEndpoint[] @relation("WabisEndpointConsultant")
   waConversations         WaConversation[]       @relation("WaConversationAssignee")
   waMessagesSent          WaMessage[]            @relation("WaMessageSender")
+  igContactsAssigned      IgContact[]            @relation("IgContactAssignee")
+  igMessagesSent          IgMessage[]            @relation("IgMessageSender")
   waBroadcasts            WaBroadcast[]          @relation("WaBroadcastCreatedBy")
   waTemplateGrants        WaTemplateGrant[]      @relation("WaTemplateGrantUser")
   waTemplateGrantsMade    WaTemplateGrant[]      @relation("WaTemplateGrantCreatedBy")
@@ -4394,6 +4396,24 @@ model IgContact {
   /// (another app owns the thread). Null while auto-ask is still allowed.
   autoAskBlocked String?
 
+  /// Inbox state (/crm/inbox), the DM counterpart of WaConversation's. The four
+  /// derived fields — lastInboundAt, lastMessageAt, awaitingReply, autoReplied —
+  /// are recomputed from the messages by refreshDmThreadState
+  /// (src/lib/ig/thread-state.ts) and never set by hand.
+  ///
+  /// 'open' | 'closed': triage only; a new message from the candidate reopens it.
+  status        String    @default("open")
+  /// Who owns a DM that has NO lead yet. Once a lead is linked its assignee is
+  /// the owner and this is ignored, so the two can never disagree.
+  assignedToId  String?
+  assignedTo    User?     @relation("IgContactAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  unreadCount   Int       @default(0)
+  lastMessageAt DateTime?
+  /// The candidate wrote last.
+  awaitingReply Boolean   @default(false)
+  /// Only auto-ask has answered since the candidate last wrote.
+  autoReplied   Boolean   @default(false)
+
   /// Null when the team wrote first (an echo with no candidate message yet).
   firstInboundAt DateTime?
   lastInboundAt  DateTime?
@@ -4405,6 +4425,9 @@ model IgContact {
   @@unique([channel, igsid])
   @@index([leadId])
   @@index([lastInboundAt])
+  @@index([assignedToId])
+  @@index([status, lastMessageAt])
+  @@index([awaitingReply, lastMessageAt])
 }
 
 /// One Instagram or Messenger DM, either way. Stored even when lead capture is off, so
@@ -4415,18 +4438,27 @@ model IgMessage {
   contact           IgContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
   /// "in" from the candidate, "out" from us.
   direction         String
-  /// Outbound only: "auto" (DesGro's auto-ask) or "team" (a person replying in
-  /// Business Suite or the Instagram app, seen through Meta's echo).
+  /// Outbound only: "auto" (DesGro's auto-ask) or "team" (a person — replying
+  /// from the CRM inbox, or in Business Suite / the Instagram app, seen through
+  /// Meta's echo).
   sender            String?
+  /// The CRM user who sent it from the inbox. Null for auto-ask and for replies
+  /// made outside DesGro, where Meta does not say who.
+  sentById          String?
+  sentBy            User?     @relation("IgMessageSender", fields: [sentById], references: [id], onDelete: SetNull)
   body              String?
   /// The payload of a tapped quick-reply button, e.g. `desgro_qual:<id>`.
   quickReplyPayload String?
   /// "image", "video", "story_mention", … when the message carried no text.
   attachmentType    String?
+  /// Every attachment, as [{type, url}]. The url is Meta's and expires; it is
+  /// read through /api/crm/dm/media, never handed to the browser.
+  attachments       Json?
   /// Meta's message id. Unique, so a redelivered webhook collides instead of
   /// storing the message twice.
   providerMessageId String?   @unique
-  /// Auto sends only: "sending" → "sent" | "failed".
+  /// Sends made from DesGro only: "sending" → "sent" | "failed". A row left at
+  /// "sending" is one Meta never confirmed; its echo settles it.
   sendStatus        String?
   sendError         String?
   occurredAt        DateTime  @default(now())

@@ -12,7 +12,8 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const PAGE_SIZE = 50;
-const MAX_PAGE_SIZE = 100;
+/** The inbox's "Show more" asks for a longer list rather than a second page. */
+const MAX_PAGE_SIZE = 500;
 
 /**
  * GET /api/crm/wa/conversations — the inbox list.

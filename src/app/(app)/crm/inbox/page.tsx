@@ -10,12 +10,13 @@ import { activeQualityReasons } from "@/lib/crm-lead-quality-data";
 import { getWaMirrorConfig } from "@/lib/wa/mirror";
 import { getWaProvider } from "@/lib/wa/registry";
 import { canViewAllConversations } from "@/lib/wa/access";
+import { getIgConfig } from "@/lib/ig/graph";
 import { InboxClient } from "./client";
 
 export const dynamic = "force-dynamic";
 
 /**
- * WhatsApp Inbox — the shared inbox, inside the CRM.
+ * Inbox — WhatsApp, Instagram and Messenger chats in one place, inside the CRM.
  *
  * Visible to any CRM user (same rule as the Campaign Delivery report); the page
  * authorises via getCrmAccess and every mutation is re-checked per conversation
@@ -33,6 +34,7 @@ export default async function CrmInboxPage({
 }) {
   // Deep links from the sidebar ticker: ?conversation=<id> opens a thread
   // directly, ?filter=needs_reply lands on the same slice the badge counted.
+  // ?dm=<id> opens an Instagram / Messenger chat, ?channel= picks the tab.
   const sp = (await searchParams) ?? {};
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? null;
   const { userId, perms } = await getCurrentUserAndPermissions();
@@ -44,21 +46,22 @@ export default async function CrmInboxPage({
   if (!access.canViewLeads || (WA_UI_ADMIN_ONLY && !access.isAdmin)) {
     return (
       <>
-        <TopBar title="WhatsApp Inbox" subtitle="CRM" />
+        <TopBar title="Inbox" subtitle="CRM" />
         <div className="p-margin">
           <div className="rounded-xl border border-outline-variant bg-surface-container-lowest p-lg text-on-surface-variant">
             {WA_UI_ADMIN_ONLY && access.canViewLeads
-              ? "The WhatsApp inbox is still in testing and is limited to admins."
-              : "The WhatsApp inbox is available to CRM users only."}
+              ? "The inbox is still in testing and is limited to admins."
+              : "The inbox is available to CRM users only."}
           </div>
         </div>
       </>
     );
   }
 
-  const [config, provider, bdes, statuses, services, sources, subStatuses, qualifications, qualityReasons] = await Promise.all([
+  const [config, provider, dmConfig, bdes, statuses, services, sources, subStatuses, qualifications, qualityReasons] = await Promise.all([
     getWaMirrorConfig(),
     getWaProvider(),
+    getIgConfig(),
     prisma.leadPulseRole.findMany({
       where: { active: true, role: { in: ["l1", "l2"] } },
       orderBy: { displayName: "asc" },
@@ -124,11 +127,14 @@ export default async function CrmInboxPage({
 
   return (
     <>
-      <TopBar title="WhatsApp Inbox" subtitle="CRM" />
+      <TopBar title="Inbox" subtitle="CRM" />
       <div className="p-margin">
         <InboxClient
           initialFilter={one(sp.filter)}
           initialConversationId={one(sp.conversation)}
+          initialDmId={one(sp.dm)}
+          initialChannel={one(sp.channel)}
+          dmConnected={!!dmConfig.pageId && !!dmConfig.token}
           mirrorEnabled={config.enabled}
           providerLabel={provider.label}
           canSendText={provider.supports("sendText")}
