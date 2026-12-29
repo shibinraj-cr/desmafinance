@@ -39,6 +39,7 @@ import {
 } from "@/lib/crm-wa-chase";
 import { chaseStats, getWaChaseConfig, privacyLink, recentChases, runDetailsChaseSweep } from "@/lib/crm-wa-chase-data";
 import { getWaProvider } from "@/lib/wa/registry";
+import { WA_NEW_LEAD_OWNER_KEY, getNewLeadOwnerId, newLeadOwnerOptions } from "@/lib/wa/new-lead-owner";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -85,7 +86,7 @@ async function approvedTemplates(): Promise<TemplateOption[]> {
 export const GET = withApiHandler(async () => {
   await requireSettingsAccess();
   const read = (k: string) => getSetting(k).catch(() => null);
-  const [cfg, rawIntro, rawMissing, rawThanks, rawHolding, templates, stages, provider, stats, recent] = await Promise.all([
+  const [cfg, rawIntro, rawMissing, rawThanks, rawHolding, templates, stages, provider, stats, recent, ownerId, owners] = await Promise.all([
     getWaChaseConfig(),
     read(WA_CHASE_INTRO_KEY),
     read(WA_CHASE_MISSING_KEY),
@@ -100,9 +101,18 @@ export const GET = withApiHandler(async () => {
     getWaProvider(),
     chaseStats(),
     recentChases(),
+    getNewLeadOwnerId(),
+    newLeadOwnerOptions(),
   ]);
   return NextResponse.json({
     mode: cfg.mode,
+    newLeadOwnerId: ownerId,
+    ownerOptions: owners,
+    // A stored owner who has since left the roster: new leads now arrive unassigned.
+    ownerProblem:
+      ownerId && !owners.some((o) => o.userId === ownerId)
+        ? "The chosen owner is no longer an active L1/L2 in the Team Roster, so new numbers arrive unassigned. Pick someone else."
+        : null,
     // Blank = the default wording is in use; the form shows the default as a placeholder.
     texts: { intro: rawIntro ?? "", missingAsk: rawMissing ?? "", thanks: rawThanks ?? "", holding: rawHolding ?? "" },
     defaults: {
@@ -150,6 +160,8 @@ const SaveSchema = z.object({
   fields: z.array(field).min(1, "Ask for at least one detail."),
   autoFill: z.array(field),
   pilotPct: z.number().int().min(0).max(100),
+  /** Who new API-number leads go to; null = nobody. Omitted = keep what is stored. */
+  newLeadOwnerId: z.string().max(64).nullable().optional(),
 });
 const RunSchema = z.object({ action: z.literal("run_now") });
 const BodySchema = z.discriminatedUnion("action", [SaveSchema, RunSchema]);
@@ -193,7 +205,13 @@ export const POST = withApiHandler(async (req: Request) => {
     throw unprocessable(`Can't go live yet. ${problems.join(" ")}`, "wa_chase_not_ready");
   }
 
+  const ownerId = data.newLeadOwnerId === undefined ? undefined : data.newLeadOwnerId?.trim() || null;
+  if (ownerId && !(await newLeadOwnerOptions()).some((o) => o.userId === ownerId)) {
+    throw unprocessable("The owner for new numbers must be an active L1/L2 in the Team Roster.", "wa_new_lead_owner_invalid");
+  }
+
   const values: [string, string][] = [
+    ...(ownerId === undefined ? [] : [[WA_NEW_LEAD_OWNER_KEY, ownerId ?? ""] as [string, string]]),
     [WA_CHASE_MODE_KEY, data.mode],
     [WA_CHASE_INTRO_KEY, data.intro.trim()],
     [WA_CHASE_MISSING_KEY, data.missingAsk.trim()],

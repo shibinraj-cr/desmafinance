@@ -384,6 +384,23 @@ export function missingChaseFields(
   return CHASE_FIELDS.filter((f) => opts.asked.includes(f) && !answered.has(f) && !leadHasField(f, lead));
 }
 
+/**
+ * The basics an L2 needs before calling: the opening's name, qualification and
+ * experience, limited to those settings still ask for. Empty when none are asked.
+ */
+export function basicChaseFields(asked: readonly ChaseField[]): ChaseField[] {
+  return OPENING_FIELDS.filter((f) => asked.includes(f));
+}
+
+/** Are all the basics in — on the lead, or given and waiting as a suggestion? False when no basic is asked. */
+export function hasChaseBasics(
+  lead: ChaseLeadFields,
+  opts: { asked: readonly ChaseField[]; answered?: readonly ChaseField[] },
+): boolean {
+  const basics = basicChaseFields(opts.asked);
+  return basics.length > 0 && missingChaseFields(lead, { asked: basics, answered: opts.answered }).length === 0;
+}
+
 /** What the opening asks for: the missing opening fields, or — when those are all known — whatever is left. */
 export function openingAsk(missing: readonly ChaseField[]): ChaseField[] {
   const first = missing.filter((f) => OPENING_FIELDS.includes(f));

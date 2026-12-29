@@ -152,6 +152,8 @@ const FILTERS = [
   // Nobody answered, but an automated message went after theirs — their turn
   // now, but still worth a person's look (see wa/reply-state).
   { key: "auto_replied", label: "Bot replied", countKey: "autoReplied" as const },
+  // WhatsApp leads whose basics are in and who have no L2 yet (see NEEDS_L2_WHERE).
+  { key: "needs_l2", label: "Need to Assign to L2", countKey: "needsL2" as const },
   { key: "mine", label: "Mine", countKey: null },
   { key: "unread", label: "Unread", countKey: "unread" as const },
   { key: "unassigned", label: "Unassigned", countKey: "unassigned" as const },
@@ -230,7 +232,7 @@ export function InboxClient({
   const [campaign, setCampaign] = useState<string>("");
   const [campaigns, setCampaigns] = useState<string[]>([]);
   const [rows, setRows] = useState<InboxRow[]>([]);
-  const [counts, setCounts] = useState({ needsReply: 0, autoReplied: 0, unread: 0, unassigned: 0 });
+  const [counts, setCounts] = useState({ needsReply: 0, autoReplied: 0, unread: 0, unassigned: 0, needsL2: 0 });
   const [listLoading, setListLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(initialConversationId);
 
@@ -325,7 +327,7 @@ function ConversationList({
   campaigns,
 }: {
   rows: InboxRow[];
-  counts: { needsReply: number; autoReplied: number; unread: number; unassigned: number };
+  counts: { needsReply: number; autoReplied: number; unread: number; unassigned: number; needsL2: number };
   loading: boolean;
   filter: string;
   onFilter: (f: string) => void;

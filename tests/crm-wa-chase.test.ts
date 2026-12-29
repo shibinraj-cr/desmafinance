@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
+  basicChaseFields,
+  hasChaseBasics,
   CHASE_FIELDS,
   DEFAULT_WA_CHASE_GAP_HOURS,
   DEFAULT_WA_CHASE_INTRO,
@@ -180,6 +182,21 @@ describe("names and missing details", () => {
     expect(openingAsk(["name", "qualification", "experience", "email", "dob"])).toEqual(["name", "qualification", "experience"]);
     // When she already gave those, the opening asks for what is left.
     expect(openingAsk(["email", "dob"])).toEqual(["email", "dob"]);
+  });
+
+  it("counts the basics an L2 needs: name, qualification and experience, as far as they are asked", () => {
+    expect(basicChaseFields(CHASE_FIELDS)).toEqual(["name", "qualification", "experience"]);
+    expect(basicChaseFields(["email", "experience", "name"])).toEqual(["name", "experience"]);
+    expect(basicChaseFields(["email", "dob"])).toEqual([]);
+  });
+
+  it("has the basics once each is on the lead or waiting as a suggestion — email and DOB not needed", () => {
+    expect(hasChaseBasics(lead(), { asked: CHASE_FIELDS })).toBe(false);
+    expect(hasChaseBasics(lead({ qualificationId: "q" }), { asked: CHASE_FIELDS, answered: ["name", "experience"] })).toBe(true);
+    expect(hasChaseBasics(lead({ qualificationId: "q", experienceYears: 0 }), { asked: CHASE_FIELDS })).toBe(false); // no name yet
+    expect(hasChaseBasics(lead({ candidateName: "Anjali", qualificationId: "q", experienceText: "ICU" }), { asked: CHASE_FIELDS })).toBe(true);
+    // Nothing basic asked: never "in", rather than always.
+    expect(hasChaseBasics(lead(), { asked: ["email"] })).toBe(false);
   });
 
   it("greets by first name only once there is a real one", () => {

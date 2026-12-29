@@ -17,7 +17,7 @@ import { waMessageText } from "./message-label";
 import { isSessionOpen } from "./mirror";
 
 /** Which slice of the inbox to show. */
-export const WA_INBOX_FILTERS = ["mine", "unassigned", "unread", "needs_reply", "auto_replied", "all", "closed"] as const;
+export const WA_INBOX_FILTERS = ["mine", "unassigned", "unread", "needs_reply", "auto_replied", "needs_l2", "all", "closed"] as const;
 export type WaInboxFilter = (typeof WA_INBOX_FILTERS)[number];
 
 /**
@@ -57,6 +57,38 @@ export type InboxScope = {
    * ANDs on top. Empty/undefined = no campaign narrowing.
    */
   campaign?: string | null;
+};
+
+/**
+ * "Need to Assign to L2": a lead the WhatsApp auto-ask handled whose basics are
+ * in and who still has no L2 counsellor. The L1 who owns new WhatsApp numbers
+ * (see wa/new-lead-owner) works this list, handing each lead on; it leaves the
+ * list the moment an active L2 owns it.
+ *
+ * Basics in = the auto-ask stamped `basicsAt` (her name, qualification and
+ * experience read from the chat, live mode), or a person has put all three on
+ * the lead — so a thread the L1 took over by hand still arrives. A name still
+ * equal to the number (how the mirror names a new lead) is no name. Lost and
+ * won stages are left out: a Not Eligible lead needs no counsellor.
+ *
+ * Exported so the chip count and the list use one rule.
+ */
+export const NEEDS_L2_WHERE: Prisma.WaConversationWhereInput = {
+  lead: {
+    is: {
+      detailsChase: { isNot: null },
+      status: { kind: "active" },
+      NOT: { assignedTo: { is: { leadPulseRole: { is: { role: "l2", active: true } } } } },
+      OR: [
+        { detailsChase: { is: { basicsAt: { not: null } } } },
+        {
+          qualificationId: { not: null },
+          OR: [{ experienceYears: { not: null } }, { experienceText: { not: null } }],
+          NOT: { candidateName: { startsWith: "+" } },
+        },
+      ],
+    },
+  },
 };
 
 /** The `status` constraint a filter implies — exported so the chip counts agree with the list. */
@@ -134,6 +166,9 @@ export function buildInboxWhere(filter: WaInboxFilter, scope: InboxScope, search
     // Nobody answered, but a bot message went after theirs (see wa/reply-state).
     case "auto_replied":
       and.push({ autoReplied: true });
+      break;
+    case "needs_l2":
+      and.push(NEEDS_L2_WHERE);
       break;
     case "all":
     case "closed":
