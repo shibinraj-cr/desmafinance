@@ -3842,6 +3842,11 @@ model WaDetailsChase {
   heldAt            DateTime?
   /// The owner was told the details are complete ("call now").
   detailsNotifiedAt DateTime?
+  /// Her name, qualification and experience are all in (on the lead or as a
+  /// pending suggestion) — puts the thread in the inbox's "Need to Assign to
+  /// L2" list. Cleared if a dismissed suggestion leaves one missing. Live only:
+  /// shadow readings stay out of counsellors' sight.
+  basicsAt          DateTime?
   /// She asked for a call (replied CALL / tapped "Please call me"): the owner
   /// was told, and nothing automatic is said to her after it.
   callRequestedAt   DateTime?

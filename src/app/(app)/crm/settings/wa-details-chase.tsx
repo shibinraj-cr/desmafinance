@@ -43,8 +43,12 @@ type Recent = {
   nextActionAt: string | null;
   createdAt: string;
 };
+type OwnerOption = { userId: string; displayName: string; role: string };
 type Settings = {
   mode: Mode;
+  newLeadOwnerId: string | null;
+  ownerOptions: OwnerOption[];
+  ownerProblem: string | null;
   texts: { intro: string; missingAsk: string; thanks: string; holding: string };
   defaults: { intro: string; missingAsk: string; thanks: string; holding: string; gapHours: number; graceHours: number };
   templates: string[];
@@ -161,6 +165,7 @@ export function WaDetailsChaseCard() {
   const [s, setS] = useState<Settings | null>(null);
 
   const [mode, setMode] = useState<Mode>("off");
+  const [ownerId, setOwnerId] = useState("");
   const [templates, setTemplates] = useState<string[]>(["", "", ""]);
   const [gapHours, setGapHours] = useState(48);
   const [graceHours, setGraceHours] = useState(48);
@@ -184,6 +189,7 @@ export function WaDetailsChaseCard() {
       const d = (await r.json()) as Settings;
       setS(d);
       setMode(d.mode);
+      setOwnerId(d.newLeadOwnerId ?? "");
       setTemplates(Array.from({ length: d.maxFollowUps }, (_, i) => d.templates[i] ?? ""));
       setGapHours(d.gapHours);
       setGraceHours(d.graceHours);
@@ -228,6 +234,7 @@ export function WaDetailsChaseCard() {
         fields,
         autoFill: autoFill.filter((f) => fields.includes(f)),
         pilotPct,
+        newLeadOwnerId: ownerId || null,
       }),
     });
     const p = (await r.json().catch(() => ({}))) as { message?: string; warnings?: string[] };
@@ -327,6 +334,31 @@ export function WaDetailsChaseCard() {
       </div>
 
       <div className={card + " p-lg space-y-md"}>
+        <div className="space-y-sm">
+          <h4 className="text-body-md font-semibold text-on-surface">Owner for new numbers</h4>
+          <Field
+            label="Assign every new lead from the API number to"
+            hint={
+              ownerId
+                ? "Assigned the moment the lead is created, whatever the mode below — they get the lead's notifications, and the chat moves to them. Leads from the Business-app number are not assigned. Once the basics are in, the chat shows under “Need to Assign to L2” in the Inbox until an L2 owns it."
+                : "Nobody: new leads arrive unassigned, as before."
+            }
+          >
+            <select value={ownerId} onChange={(e) => setOwnerId(e.target.value)} className={input + " max-w-sm"}>
+              <option value="">— nobody —</option>
+              {(s?.ownerOptions ?? []).map((o) => (
+                <option key={o.userId} value={o.userId}>
+                  {o.displayName} ({o.role.toUpperCase()})
+                </option>
+              ))}
+              {ownerId && !(s?.ownerOptions ?? []).some((o) => o.userId === ownerId) && (
+                <option value={ownerId}>No longer active</option>
+              )}
+            </select>
+          </Field>
+          {s?.ownerProblem && <p className="text-label-sm text-error">{s.ownerProblem}</p>}
+        </div>
+
         <div className="space-y-sm">
           <h4 className="text-body-md font-semibold text-on-surface">Mode</h4>
           {MODES.map((m) => (

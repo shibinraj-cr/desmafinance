@@ -49,6 +49,8 @@ import {
   inFillWindow,
   inPilot,
   isCallRequest,
+  basicChaseFields,
+  hasChaseBasics,
   isExampleEcho,
   isMediaMessage,
   isNotInterestedReply,
@@ -638,6 +640,21 @@ async function notifyIfComplete(chaseId: string, lead: LeadDetails, cfg: WaChase
   });
 }
 
+/**
+ * Stamp `basicsAt` once her name, qualification and experience are all in, or
+ * clear it when they no longer are (a counsellor dismissed a wrong reading). The
+ * inbox's "Need to Assign to L2" list reads it. Conditional writes, so a stamp
+ * keeps its first time and the common case — nothing changed — writes nothing.
+ */
+async function syncBasics(chaseId: string, lead: LeadDetails, cfg: WaChaseConfig, chase: { suggestions: unknown; filledFields: string[] }, now: Date): Promise<void> {
+  if (!basicChaseFields(cfg.fields).length) return;
+  if (hasChaseBasics(lead, { asked: cfg.fields, answered: answeredFields(chase) })) {
+    await prisma.waDetailsChase.updateMany({ where: { id: chaseId, basicsAt: null }, data: { basicsAt: now } });
+  } else {
+    await prisma.waDetailsChase.updateMany({ where: { id: chaseId, basicsAt: { not: null } }, data: { basicsAt: null } });
+  }
+}
+
 // ── Start ───────────────────────────────────────────────────────────────────
 
 export type StartOutcome =
@@ -730,6 +747,7 @@ export async function startDetailsChase(input: {
   if (applied.stopped === "under_18") return "under_18";
   if (applied.stopped) return "stopped";
   const after = applied.lead;
+  await syncBasics(chase.id, after, cfg, chase, now);
   const missing = missingChaseFields(after, { asked: cfg.fields, answered: answeredFields(chase) });
   const added = applied.filled.some((f) => f !== "alternate phone") || applied.suggested.length > 0;
   const kind = openingMessage({ missing, addedField: added });
@@ -882,6 +900,7 @@ export async function handleDetailsChaseReply(input: {
   if (!write || applied.stopped) return true;
 
   await notifyIfComplete(chase.id, applied.lead, cfg, chase, now);
+  await syncBasics(chase.id, applied.lead, cfg, chase, now);
 
   // The answer waits until she has gone quiet; each new message pushes it on.
   // A still-running chase only reaches here with her opening's second message,
@@ -1525,6 +1544,15 @@ export async function resolveLeadWaDetail(input: {
       metadata: { field: f, via: "wa_details_ask", dismissed: true },
       bumpLastActivity: false,
     });
+    // A wrong reading dismissed may leave one of the basics missing again, which
+    // takes the thread back out of "Need to Assign to L2". (Not on "used": the
+    // value is then on the lead, so the basics only stay as they were.)
+    const [fresh, lead, cfg] = await Promise.all([
+      prisma.waDetailsChase.findUnique({ where: { id: chase.id }, select: { suggestions: true, filledFields: true } }),
+      loadLead(input.leadId),
+      getWaChaseConfig(),
+    ]);
+    if (fresh && lead) await syncBasics(chase.id, lead, cfg, fresh, new Date(now));
   }
   return true;
 }

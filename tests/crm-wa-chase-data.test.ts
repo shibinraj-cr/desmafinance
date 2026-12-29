@@ -417,6 +417,34 @@ describe("startDetailsChase", () => {
     expect(filled.bumpLastActivity).toBe(false);
   });
 
+  const basicsStamps = () => chaseUpdateManys().filter((u) => "basicsAt" in u.data);
+
+  it("marks the basics in once name, qualification and experience are known — a waiting suggestion counts", async () => {
+    const text = "Anu Joseph, GNM, 2 years";
+    inbox(text);
+    readings.byText.set(text, { typedName: "Anu Joseph", qualificationId: "q_gnm", experience: { years: 2, text: "2 years" } });
+    expect(await start(text)).toBe("asked");
+    // Name and experience are suggestions (not filled automatically by default) and still count.
+    expect(basicsStamps()).toEqual([{ where: { id: "ch1", basicsAt: null }, data: { basicsAt: now } }]);
+  });
+
+  it("does not mark the basics while one is still missing", async () => {
+    const text = "Anu Joseph, GNM";
+    inbox(text);
+    readings.byText.set(text, { typedName: "Anu Joseph", qualificationId: "q_gnm" });
+    await start(text);
+    expect(basicsStamps().every((u) => u.data.basicsAt === null)).toBe(true);
+  });
+
+  it("never marks the basics in shadow — counsellors see nothing of it", async () => {
+    settings.values.wa_chase_mode = "shadow";
+    const text = "Anu Joseph, GNM, 2 years";
+    inbox(text);
+    readings.byText.set(text, { typedName: "Anu Joseph", qualificationId: "q_gnm", experience: { years: 2, text: "2 years" } });
+    expect(await start(text)).toBe("shadow");
+    expect(basicsStamps()).toEqual([]);
+  });
+
   it("stores nothing of a minor and stops, telling the owner", async () => {
     inbox("I am 16");
     readings.byText.set("I am 16", { statedAge: { years: 16, raw: "16" }, under18: true });
@@ -509,6 +537,15 @@ describe("handleDetailsChaseReply", () => {
     db.waDetailsChase.findUnique.mockResolvedValue(chase({ lastSentAt: new Date(now.getTime() + 1000) }));
     expect(await reply("details about Germany?", now)).toBe(true);
     expect(chaseUpdateManys().some((u) => u.data.status === "replied")).toBe(false);
+  });
+
+  it("marks the basics in when her reply completes them", async () => {
+    db.waDetailsChase.findUnique.mockResolvedValue(chase({ suggestions: { name: { value: "Anu Joseph", display: "Anu Joseph", at: now.toISOString() } } }));
+    db.lead.findUnique.mockResolvedValue(lead({ qualificationId: "q_gnm" }));
+    inbox("3 years");
+    readings.byText.set("3 years", { experience: { years: 3, text: "3 years" } });
+    await reply("3 years");
+    expect(chaseUpdateManys()).toContainEqual({ where: { id: "ch1", basicsAt: null }, data: { basicsAt: now } });
   });
 
   it("never replaces what the lead holds: a different email waits as a suggestion", async () => {
@@ -868,11 +905,22 @@ describe("lead detail", () => {
   });
 
   it("dismissing a suggestion keeps it from coming back", async () => {
-    db.waDetailsChase.findUnique.mockResolvedValue({ id: "ch1", provenance: null, suggestions: { name: { value: "X", display: "X", at } } });
+    db.waDetailsChase.findUnique.mockResolvedValue({ id: "ch1", provenance: null, suggestions: { name: { value: "X", display: "X", at } }, filledFields: [] });
     expect(await resolveLeadWaDetail({ leadId: "lead1", field: "name", action: "dismiss", userId: "u1", now })).toBe(true);
     // Only that field's record changes.
     expect(patches()).toEqual([{ suggestions: { name: expect.objectContaining({ value: "X", dismissedAt: at }) } }]);
     expect(answeredFields({ suggestions: merged().suggestions, filledFields: [] })).toEqual([]);
+  });
+
+  it("dismissing a wrong name takes the lead back out of Need to Assign to L2", async () => {
+    const name = { value: "Ward Five", display: "Ward Five", at };
+    db.waDetailsChase.findUnique
+      .mockResolvedValueOnce({ id: "ch1", provenance: null, suggestions: { name } })
+      // Read again after the merge: the name is now dismissed.
+      .mockResolvedValueOnce({ suggestions: { name: { ...name, dismissedAt: at } }, filledFields: [] });
+    db.lead.findUnique.mockResolvedValue(lead({ qualificationId: "q_gnm", experienceYears: 2, experienceText: "2 years" }));
+    await resolveLeadWaDetail({ leadId: "lead1", field: "name", action: "dismiss", userId: "u1", now });
+    expect(chaseUpdateManys()).toEqual([{ where: { id: "ch1", basicsAt: { not: null } }, data: { basicsAt: null } }]);
   });
 
   it("using a suggestion makes it the confirmed value", async () => {

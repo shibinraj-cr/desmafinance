@@ -48,12 +48,13 @@ const CHANNEL_META: Record<Channel, { label: string; cls: string }> = {
   messenger: { label: "Messenger", cls: "bg-blue-500/15 text-blue-700" },
 };
 
-type Counts = { needsReply: number; autoReplied: number; unread: number; unassigned: number };
+/** `needsL2` is WhatsApp only: the auto-ask it follows never runs on the other channels. */
+type Counts = { needsReply: number; autoReplied: number; unread: number; unassigned: number; needsL2?: number };
 /** Rows per channel, and how many more each "Show more" asks for. The APIs stop at MAX_ROWS. */
 const PAGE_SIZE = 50;
 const MAX_ROWS = 500;
 
-const NO_COUNTS: Counts = { needsReply: 0, autoReplied: 0, unread: 0, unassigned: 0 };
+const NO_COUNTS: Counts = { needsReply: 0, autoReplied: 0, unread: 0, unassigned: 0, needsL2: 0 };
 
 type InboxRow = {
   id: string;
@@ -198,6 +199,8 @@ const FILTERS = [
   // Nobody answered, but an automated message went after theirs — their turn
   // now, but still worth a person's look (see wa/reply-state).
   { key: "auto_replied", label: "Bot replied", countKey: "autoReplied" as const },
+  // WhatsApp leads whose basics are in and who have no L2 yet (see NEEDS_L2_WHERE).
+  { key: "needs_l2", label: "Need to Assign to L2", countKey: "needsL2" as const },
   { key: "mine", label: "Mine", countKey: null },
   { key: "unread", label: "Unread", countKey: "unread" as const },
   { key: "unassigned", label: "Unassigned", countKey: "unassigned" as const },
@@ -389,7 +392,11 @@ export function InboxClient({
   function pickChannel(next: ChannelTab) {
     setChannel(next);
     // The campaign filter is hidden on the DM tabs; left set, it would empty them.
-    if (next === "instagram" || next === "messenger") setCampaign("");
+    if (next === "instagram" || next === "messenger") {
+      setCampaign("");
+      // So is the L2 list, which only WhatsApp leads can be on.
+      if (filter === "needs_l2") setFilter("needs_reply");
+    }
   }
 
   const shownCounts = (channel === "all" ? ((campaign ? ["whatsapp"] : ["whatsapp", "instagram", "messenger"]) as Channel[]) : [channel]).reduce<Counts>(
@@ -398,6 +405,7 @@ export function InboxClient({
       autoReplied: sum.autoReplied + counts[c].autoReplied,
       unread: sum.unread + counts[c].unread,
       unassigned: sum.unassigned + counts[c].unassigned,
+      needsL2: (sum.needsL2 ?? 0) + (counts[c].needsL2 ?? 0),
     }),
     NO_COUNTS,
   );
@@ -583,8 +591,8 @@ function ConversationList({
           </select>
         )}
         <div className="flex flex-wrap gap-xs">
-          {FILTERS.map((f) => {
-            const count = f.countKey ? counts[f.countKey] : 0;
+          {FILTERS.filter((f) => f.key !== "needs_l2" || channel === "all" || channel === "whatsapp").map((f) => {
+            const count = (f.countKey && counts[f.countKey]) || 0;
             return (
               <button
                 key={f.key}

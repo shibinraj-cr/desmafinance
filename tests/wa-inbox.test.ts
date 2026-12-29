@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildInboxWhere,
+  NEEDS_L2_WHERE,
   isAwaitingReply,
   normalizeInboxFilter,
   WA_INBOX_FILTERS,
@@ -73,6 +74,26 @@ describe("buildInboxWhere", () => {
     expect(buildInboxWhere("needs_reply", scope)).toEqual({ AND: [OPEN, { awaitingReply: true }] });
     expect(buildInboxWhere("auto_replied", scope)).toEqual({ AND: [OPEN, { autoReplied: true }] });
   });
+  it("Need to Assign to L2: auto-asked leads with the basics in and no active L2 owner", () => {
+    expect(buildInboxWhere("needs_l2", scope)).toEqual({ AND: [OPEN, NEEDS_L2_WHERE] });
+    const lead = (NEEDS_L2_WHERE.lead as { is: Record<string, unknown> }).is;
+    // Only leads the auto-ask handled, still in a working stage.
+    expect(lead.detailsChase).toEqual({ isNot: null });
+    expect(lead.status).toEqual({ kind: "active" });
+    // Leaves the list the moment an active L2 owns it.
+    expect(lead.NOT).toEqual({ assignedTo: { is: { isActive: true, leadPulseRole: { is: { role: "l2", active: true } } } } });
+    // Basics: stamped by the auto-ask, or all three typed on the lead by a person
+    // (a name still equal to the number is no name).
+    expect(lead.OR).toEqual([
+      { detailsChase: { is: { basicsAt: { not: null } } } },
+      {
+        qualificationId: { not: null },
+        OR: [{ experienceYears: { not: null } }, { experienceText: { not: null } }],
+        NOT: { candidateName: { startsWith: "+" } },
+      },
+    ]);
+  });
+
   it("filters unread on the counter", () => {
     expect(buildInboxWhere("unread", scope)).toEqual({ AND: [OPEN, { unreadCount: { gt: 0 } }] });
   });

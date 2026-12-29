@@ -5,7 +5,7 @@ import { withApiHandler } from "@/lib/api";
 import { unauthorized, forbidden } from "@/lib/http-error";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { getCrmAccess } from "@/lib/crm-rbac";
-import { buildInboxWhere, inboxOwnerWhere, normalizeInboxFilter, serializeInboxRow } from "@/lib/wa/inbox";
+import { NEEDS_L2_WHERE, buildInboxWhere, inboxOwnerWhere, normalizeInboxFilter, serializeInboxRow } from "@/lib/wa/inbox";
 import { conversationVisibilityWhere } from "@/lib/wa/access";
 
 export const dynamic = "force-dynamic";
@@ -107,11 +107,13 @@ export const GET = withApiHandler(async (req: Request) => {
     ...(ownerScope ?? {}),
     ...(campaignScope ?? {}),
   };
-  const [needsReply, autoReplied, unread, unassigned] = await Promise.all([
+  const [needsReply, autoReplied, unread, unassigned, needsL2] = await Promise.all([
     prisma.waConversation.count({ where: { ...open, awaitingReply: true } }),
     prisma.waConversation.count({ where: { ...open, autoReplied: true } }),
     prisma.waConversation.count({ where: { ...open, unreadCount: { gt: 0 } } }),
     prisma.waConversation.count({ where: { ...open, assignedToId: null } }),
+    // AND, not spread: the visibility scope may itself constrain `lead`.
+    prisma.waConversation.count({ where: { AND: [open, NEEDS_L2_WHERE] } }),
   ]);
 
   // Distinct campaigns with at least one reply, for the filter dropdown. Scoped
@@ -132,7 +134,7 @@ export const GET = withApiHandler(async (req: Request) => {
   return NextResponse.json({
     conversations: page.map(serializeInboxRow),
     nextCursor: hasMore ? page[page.length - 1]?.id ?? null : null,
-    counts: { needsReply, autoReplied, unread, unassigned },
+    counts: { needsReply, autoReplied, unread, unassigned, needsL2 },
     campaigns,
     filter,
   });

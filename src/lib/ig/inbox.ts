@@ -55,6 +55,8 @@ export function buildDmInboxWhere(
   else if (filter === "unread") and.push({ unreadCount: { gt: 0 } });
   else if (filter === "needs_reply") and.push({ awaitingReply: true });
   else if (filter === "auto_replied") and.push({ autoReplied: true });
+  // The WhatsApp auto-ask's list: no DM belongs on it, and unfiltered they all would.
+  else if (filter === "needs_l2") and.push({ id: { in: [] } });
 
   // A handle is searched the way people write it, with or without the @.
   const q = (opts.search ?? "").replace(/\0/g, "").trim().replace(/^@/, "");

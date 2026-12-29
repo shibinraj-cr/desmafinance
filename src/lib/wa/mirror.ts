@@ -429,6 +429,16 @@ export async function ingestInboundMessage(
       leadCreated = result?.created ?? false;
     }
 
+    // A new number on the main API number goes straight to the configured owner
+    // (see wa/new-lead-owner). Before the thread is made, so the thread is born
+    // with that owner. Only the request that created the lead does it, so a lost
+    // create race cannot assign twice.
+    if (leadCreated && lead && !lead.assignedToId) {
+      const { assignNewWaLead } = await import("./new-lead-owner");
+      const ownerId = await assignNewWaLead({ leadId: lead.id, receivedOn: msg.receivedOn }).catch(() => null);
+      if (ownerId) lead = { ...lead, assignedToId: ownerId };
+    }
+
     const occurredAt = msg.occurredAt ?? new Date();
     const sessionExpiresAt = sessionExpiryFrom(occurredAt);
 

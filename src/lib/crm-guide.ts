@@ -150,6 +150,13 @@ export const CRM_GUIDE_CHANGES: GuideChange[] = [
   {
     date: "2026-12-29",
     section: "inbox",
+    title: "Need to Assign to L2",
+    detail:
+      "New leads from the company WhatsApp number can now go straight to one consultant your admin chooses. Once the candidate has sent their name, qualification and experience, the chat shows under **Need to Assign to L2** in the Inbox. Open the lead and assign it to an L2 counsellor; it leaves the list as soon as an L2 owns it.",
+  },
+  {
+    date: "2026-12-29",
+    section: "inbox",
     title: "The WhatsApp tab is now called Inbox",
     detail:
       "The left-bar tab that opens your chats is now **Inbox**, because it holds Instagram and Messenger as well as WhatsApp. Everything under it is where it was.",
@@ -668,7 +675,7 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
           kind: "steps",
           items: [
             "The tabs at the top pick the channel: **All**, **WhatsApp**, **Instagram** or **Messenger**. The number under each is how many chats there need a reply.",
-            "The Inbox opens on **Needs reply**: chats where the candidate wrote last. **Bot replied** holds chats nobody answered where an automated message went after theirs. **Mine**, **Unread** and **All** are the other views.",
+            "The Inbox opens on **Needs reply**: chats where the candidate wrote last. **Bot replied** holds chats nobody answered where an automated message went after theirs. **Need to Assign to L2** holds new WhatsApp leads whose name, qualification and experience are in but who have no L2 counsellor yet: assign each one to an L2. **Mine**, **Unread** and **All** are the other views.",
             "Open a chat. The pill at the top is the reply window: green **…h …m left** means you can type freely; grey **Template only** means 24 hours have passed since the candidate's last message.",
             "Inside the window, type your reply and press Enter (Shift+Enter for a new line) — or switch to **Template**.",
             "Outside the window on **WhatsApp**, pick an approved template under **Choose a template…**, fill each {{1}} box, check **This is what will be sent** and click **Send this message**.",

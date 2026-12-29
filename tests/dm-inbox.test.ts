@@ -31,6 +31,10 @@ describe("mergeInboxLists", () => {
 
 describe("DM inbox filters", () => {
   const visibility = { leadId: "scope" };
+  it("has nothing for the L2 list, which only WhatsApp leads can be on", () => {
+    expect(JSON.stringify(buildDmInboxWhere("needs_l2", { userId: "u1", visibility: {}, owner: [] }))).toContain('{"id":{"in":[]}}');
+  });
+
   it("applies the visibility scope to every filter", () => {
     for (const f of ["mine", "unassigned", "unread", "needs_reply", "auto_replied", "all", "closed"] as const) {
       const w = buildDmInboxWhere(f, { userId: "u1", visibility });
