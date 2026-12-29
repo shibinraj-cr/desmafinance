@@ -25,7 +25,7 @@ const tx = vi.hoisted(() => ({
 const db = vi.hoisted(() => ({
   $transaction: vi.fn(),
   leadImportBatch: { groupBy: vi.fn() },
-  user: { findMany: vi.fn() },
+  user: { findMany: vi.fn(), findUnique: vi.fn() },
   leadActivity: { findMany: vi.fn() },
   lead: { findMany: vi.fn() },
 }));
@@ -205,6 +205,26 @@ describe("GET /api/crm/rotation", () => {
     expect(body.members.map((m) => m.nextUp)).toEqual([false, false, false]);
     storeConfig(config());
     expect(((await (await get()).json()) as RotationStatus).members.map((m) => m.nextUp)).toEqual([true, false, false]);
+  });
+
+  it("reports an all-tabs Meta rule: nothing is left for the round-robin to hand out", async () => {
+    store.set(
+      SHEET_LEADS_ROUTES_KEY,
+      JSON.stringify([
+        { source: "meta", campaign: "", assigneeUserId: "bde-all" },
+        { source: "meta", campaign: "Ruled Tab", assigneeUserId: "bde-sa" },
+      ]),
+    );
+    db.user.findUnique.mockResolvedValue({ username: "bde.all", leadPulseRole: { displayName: "BDE All" } });
+    db.leadImportBatch.groupBy.mockResolvedValue([{ fileName: "Meta: Tab One", _max: { createdAt: new Date("2026-12-22T05:00:00.000Z") } }]);
+    db.lead.findMany.mockResolvedValue([{ campaign: "Tab One" }]);
+
+    const body = (await (await get()).json()) as RotationStatus;
+    expect(body.allTabsRule).toEqual({ assigneeName: "BDE All" });
+    expect(body.ruledTabs).toEqual(["Ruled Tab"]); // the all-tabs rule isn't listed as a tab
+    expect(body.uncoveredTabs).toEqual([]);
+    expect(body.waitingUnassigned).toBe(0);
+    expect(db.user.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "bde-all" } }));
   });
 
   it("splits the Meta tabs into ruled / left out / included and counts the leads waiting", async () => {

@@ -152,14 +152,20 @@ export function IntegrationsCard() {
   async function addRoute() {
     if (!data) return;
     const campaign = draft.campaign.trim();
-    if (!campaign || !draft.assigneeUserId) {
-      setRouteError("Pick a tab and a consultant.");
+    if (!draft.assigneeUserId) {
+      setRouteError("Pick a consultant.");
       return;
     }
     const who = data.routeOptions.bdes.find((b) => b.userId === draft.assigneeUserId)?.displayName ?? "this consultant";
+    // A blank tab = every tab of the source; a rule for a named tab still wins over it.
+    const what = campaign
+      ? `every new lead from the tab "${campaign}"`
+      : `every new ${draft.source} lead, from any tab that has no rule of its own,`;
+    const rrNote =
+      !campaign && draft.source === "meta" ? " This also takes over from the Meta round-robin, which will have nothing left to share." : "";
     if (
       !confirm(
-        `From now on, every new lead from the tab "${campaign}" will be assigned to ${who}, and so will a repeat enquiry on a lead that has no active owner or was in Re-marketing or Not Eligible. Save?`,
+        `From now on, ${what} will be assigned to ${who}, and so will a repeat enquiry on a lead that has no active owner or was in Re-marketing or Not Eligible.${rrNote} Save?`,
       )
     )
       return;
@@ -170,7 +176,10 @@ export function IntegrationsCard() {
   async function removeRoute(i: number) {
     if (!data) return;
     const r = data.routes[i];
-    if (!confirm(`Stop auto-assigning leads from "${r.campaign}"? New leads from that tab will arrive unassigned.`)) return;
+    const msg = r.campaign
+      ? `Stop auto-assigning leads from "${r.campaign}"? New leads from that tab will arrive unassigned.`
+      : `Stop auto-assigning all ${r.source} leads? New ${r.source} leads will follow the other rules, or the round-robin, or arrive unassigned.`;
+    if (!confirm(msg)) return;
     await saveRoutes(data.routes.filter((_, j) => j !== i));
   }
 
@@ -359,7 +368,8 @@ export function IntegrationsCard() {
                 Every new lead from a listed tab is assigned to its consultant as soon as it arrives. If the candidate is
                 already in the CRM, their existing lead moves to the consultant when nobody owns it, when its owner is no
                 longer an active BDE, or when it was in Re-marketing or Not Eligible. Otherwise it stays with the BDE working
-                it. The service is only filled in where the lead has none.
+                it. The service is only filled in where the lead has none. Leave the tab blank to send every lead from
+                that source to one consultant; a rule for a named tab still wins over it.
               </p>
             </div>
 
@@ -382,7 +392,9 @@ export function IntegrationsCard() {
                       return (
                         <tr key={r.source + "|" + r.campaign} className="border-t border-outline-variant/60">
                           <td className="px-md py-xs font-mono">{r.source}</td>
-                          <td className="px-md py-xs break-words">{r.campaign}</td>
+                          <td className="px-md py-xs break-words">
+                            {r.campaign || <span className="italic text-on-surface-variant">All tabs</span>}
+                          </td>
                           <td className="px-md py-xs">
                             {bde ? (
                               bde.displayName
@@ -420,11 +432,11 @@ export function IntegrationsCard() {
                 </select>
               </label>
               <label className="text-label-sm text-on-surface-variant">
-                Tab name
+                Tab name (optional)
                 <input
                   list="sheet-route-tabs"
                   className="mt-[2px] w-full h-9 px-md rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md"
-                  placeholder="Pick a tab or type its exact name"
+                  placeholder="Blank = all tabs, or pick / type a tab"
                   value={draft.campaign}
                   onChange={(e) => setDraft({ ...draft, campaign: e.target.value })}
                 />
@@ -469,8 +481,8 @@ export function IntegrationsCard() {
               </button>
             </div>
             <p className="text-label-sm text-on-surface-variant">
-              Tab names must match exactly; case and extra spaces are ignored. A rule only affects leads that arrive
-              after it is saved.
+              Tab names must match exactly; case and extra spaces are ignored. A blank tab covers every tab of the
+              source. A rule only affects leads that arrive after it is saved.
             </p>
             {routeError && <p className="text-label-sm text-error">{routeError}</p>}
           </div>

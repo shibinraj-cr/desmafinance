@@ -150,6 +150,13 @@ export const CRM_GUIDE_CHANGES: GuideChange[] = [
   {
     date: "2026-12-29",
     section: "notifications",
+    title: "A whole lead source can come to you",
+    detail:
+      "Besides one campaign, an admin can now send every lead from a source (for example every Website lead) straight to one consultant. If that's you, those leads arrive already assigned with a notification, and the timeline says **auto-assign rule for all … leads**.",
+  },
+  {
+    date: "2026-12-29",
+    section: "notifications",
     title: "Meta leads are shared out in turn",
     detail:
       "When the round-robin is on, each new Meta lead goes to the next consultant in turn, so it arrives already assigned to you with a notification (**New lead assigned to you**, or **Lead reassigned to you** if it was someone else's), and its timeline says **Meta round-robin**. Leads that come in overnight or on Sunday wait for you in the morning: call those first. If you'll be away, ask your manager to pause you. If a lead isn't right for you, ask your manager to reassign it.",
@@ -817,7 +824,7 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
           rows: [
             [
               "New lead assigned to you / Lead reassigned to you",
-              `The lead is yours now — contact it within ${alarmAfter}. It may come from a person, straight from a campaign an admin routed to you, or from the Meta round-robin.`,
+              `The lead is yours now — contact it within ${alarmAfter}. It may come from a person, straight from a campaign or a whole lead source an admin routed to you, or from the Meta round-robin.`,
             ],
             ["Re-marketing lead replied", `The candidate answered a re-marketing message and is back in ${FU}. Call them.`],
             ["Automated reminder sent to your candidate", "A task reminder went out because the task was still open. Follow up and complete it."],

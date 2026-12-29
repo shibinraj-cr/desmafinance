@@ -42,6 +42,8 @@ export type RotationStatusView = {
   excludedTabs: string[];
   /** Meta tabs that have their own "Auto-assign by tab" rule. */
   ruledTabs: string[];
+  /** An "All tabs" Meta rule takes every Meta lead, leaving the round-robin nothing. */
+  allTabsRule?: { assigneeName: string } | null;
   /** Meta tabs seen, with no rule and not left out: these are rotated. */
   uncoveredTabs: string[];
   /** Sheet Meta leads from the last 24 hours that nobody owns. */
@@ -324,12 +326,16 @@ export function MetaRotationCard({ refreshKey }: { refreshKey?: string } = {}) {
     "Unknown consultant";
 
   const ruled = new Set((s?.ruledTabs ?? []).map(tabKey));
+  // Who an "All tabs" Meta rule sends every Meta lead to; then nothing is left to rotate.
+  const allTabsTaker = s?.allTabsRule?.assigneeName ?? null;
   const excludedNow = draft && s?.canManage ? draft.excludedTabs : (s?.excludedTabs ?? []);
   const excludedKeys = new Set(excludedNow.map(tabKey));
   const allTabs = uniqueTabs([...(s?.options?.tabs ?? []), ...(s?.uncoveredTabs ?? []), ...(s?.excludedTabs ?? []), ...excludedNow]);
-  const includedTabs = s?.canManage
-    ? allTabs.filter((t) => !ruled.has(tabKey(t)) && !excludedKeys.has(tabKey(t)))
-    : (s?.uncoveredTabs ?? []);
+  const includedTabs = allTabsTaker
+    ? []
+    : s?.canManage
+      ? allTabs.filter((t) => !ruled.has(tabKey(t)) && !excludedKeys.has(tabKey(t)))
+      : (s?.uncoveredTabs ?? []);
   // A tab with its own rule isn't offered, unless it was left out earlier: then it stays so it can be unticked.
   const tabChoices = allTabs.filter((t) => !ruled.has(tabKey(t)) || excludedKeys.has(tabKey(t)));
 
@@ -377,7 +383,10 @@ export function MetaRotationCard({ refreshKey }: { refreshKey?: string } = {}) {
           ? `Give every new Meta lead to ${names[0]}, starting with the next lead?`
           : `Share new Meta leads in turn between ${joinNames(names)}, starting with the next lead?`;
       const tabs = includedTabs.length ? includedTabs.join(", ") : "any Meta tab without its own rule (none seen yet)";
-      if (!confirm(`${who} A repeat enquiry on a lead nobody is working goes the same way. Tabs that will be included: ${tabs}.`)) return;
+      const msg = allTabsTaker
+        ? `Every Meta lead goes to ${allTabsTaker} by the "All tabs" rule above, so the round-robin will hand out nothing until that rule is removed. Switch it on anyway?`
+        : `${who} A repeat enquiry on a lead nobody is working goes the same way. Tabs that will be included: ${tabs}.`;
+      if (!confirm(msg)) return;
     } else if (!draft.enabled && base.config.enabled) {
       if (!confirm("Stop the round-robin? New Meta leads will arrive unassigned again for the Marketing Admin to hand out.")) return;
     }
@@ -459,7 +468,20 @@ export function MetaRotationCard({ refreshKey }: { refreshKey?: string } = {}) {
 
       {s && (
         <>
-          {nobodyAvailable && (
+          {allTabsTaker && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-md">
+              <div className="flex items-start gap-xs">
+                <span className="material-symbols-outlined text-amber-700" style={{ fontSize: 20 }} aria-hidden>
+                  info
+                </span>
+                <p className="text-body-md text-on-surface">
+                  <span className="font-semibold">Every Meta lead goes to {allTabsTaker}</span> by the &quot;All tabs&quot; rule
+                  above, so the round-robin has nothing to hand out. Remove that rule to use the round-robin.
+                </p>
+              </div>
+            </div>
+          )}
+          {nobodyAvailable && !allTabsTaker && (
             <div className="rounded-lg border border-error/40 bg-error-container/40 p-md">
               <div className="flex items-start gap-xs">
                 <span className="material-symbols-outlined text-error" style={{ fontSize: 20 }} aria-hidden>
@@ -572,7 +594,7 @@ export function MetaRotationCard({ refreshKey }: { refreshKey?: string } = {}) {
           )}
 
           {/* Tabs */}
-          {canManage && draft ? (
+          {allTabsTaker ? null : canManage && draft ? (
             <fieldset className="space-y-xs" disabled={busy}>
               <legend className="text-label-sm text-on-surface font-semibold">Not in round-robin</legend>
               <p className="text-label-sm text-on-surface-variant">
@@ -612,7 +634,11 @@ export function MetaRotationCard({ refreshKey }: { refreshKey?: string } = {}) {
           </p>
           <p className="text-label-sm text-on-surface-variant">
             <span className="font-medium text-on-surface">Tabs included:</span>{" "}
-            {includedTabs.length ? includedTabs.join(", ") : "none seen yet. Any new Meta tab without a rule is included."}
+            {allTabsTaker
+              ? "none — the \"All tabs\" rule takes every Meta lead"
+              : includedTabs.length
+                ? includedTabs.join(", ")
+                : "none seen yet. Any new Meta tab without a rule is included."}
           </p>
           {s.lastRun && (
             <p className="text-label-sm text-on-surface-variant">

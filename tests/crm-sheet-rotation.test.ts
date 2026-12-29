@@ -1085,6 +1085,12 @@ describe("runRotationSweep", () => {
     expect(res.outcome).toMatchObject({ skippedWon: 1, assigned: 1 });
   });
 
+  it("places nothing while an all-tabs Meta rule takes every tab", async () => {
+    getSheetRoutesOrNull.mockResolvedValue([{ source: "meta", campaign: "", assigneeUserId: "bde-all", serviceId: null }]);
+    expect(await runRotationSweep(NOW)).toEqual({ ran: true, candidates: 0 });
+    expect(assign.assignLeadTo).not.toHaveBeenCalled();
+  });
+
   it("stops after the tab lookup when no tab is covered", async () => {
     db.lead.findMany.mockImplementation(async (args: FindManyArgs) => (args.distinct ? [{ campaign: RULED_LEAD_TAB }, { campaign: null }] : []));
     expect(await runRotationSweep(NOW)).toEqual({ ran: true, candidates: 0 });

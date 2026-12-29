@@ -513,6 +513,7 @@ export async function ingestSheetLeads(opts: {
         ...reInquiriesExisting.map((r) => ({ leadId: r.leadId, fromStatusCode: stageBefore.get(r.leadId) ?? null })),
       ],
       opts.campaign,
+      config.label,
     );
   }
 

@@ -89,6 +89,14 @@ export function RotationStrip() {
           <Dot />
           <span>new Meta leads follow tab rules or arrive unassigned</span>
         </>
+      ) : s.allTabsRule ? (
+        <>
+          <Dot />
+          <span>
+            every Meta lead goes to <span className="font-medium text-on-surface">{s.allTabsRule.assigneeName}</span> by an
+            &quot;All tabs&quot; rule, so nothing is shared out
+          </span>
+        </>
       ) : (
         <>
           <Dot />

@@ -6,7 +6,7 @@ import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { getCrmAccess } from "@/lib/crm-rbac";
 import { prisma } from "@/lib/prisma";
 import { getAssignableBdes, resolveDefaultStatus } from "@/lib/crm-leads";
-import { campaignKey, findSheetRoute, getSheetRoutes, isActiveBde } from "@/lib/crm-sheet-routes";
+import { campaignKey, findSheetRoute, getSheetRoutes, isActiveBde, isAllTabsRoute } from "@/lib/crm-sheet-routes";
 import {
   countRotationAssignments,
   eligibleMembers,
@@ -116,6 +116,15 @@ async function rotationStatus(canManage: boolean, now: Date): Promise<RotationSt
     tabs.push(tab);
   }
 
+  // An "All tabs" Meta rule beats the round-robin on every tab without its own rule.
+  const allTabs = routes.find((r) => r.source === SOURCE && isAllTabsRoute(r)) ?? null;
+  const allTabsUser = allTabs
+    ? await prisma.user.findUnique({
+        where: { id: allTabs.assigneeUserId },
+        select: { username: true, leadPulseRole: { select: { displayName: true } } },
+      })
+    : null;
+
   const userById = new Map(users.map((u) => [u.id, u]));
   const eligible = eligibleMembers(config, users, now);
   // A dry run of the next pick, from the real state and who is available now.
@@ -146,7 +155,10 @@ async function rotationStatus(canManage: boolean, now: Date): Promise<RotationSt
       };
     }),
     excludedTabs: config.excludedTabs,
-    ruledTabs: routes.filter((r) => r.source === SOURCE).map((r) => r.campaign),
+    ruledTabs: routes.filter((r) => r.source === SOURCE && !isAllTabsRoute(r)).map((r) => r.campaign),
+    allTabsRule: allTabs
+      ? { assigneeName: allTabsUser?.leadPulseRole?.displayName ?? allTabsUser?.username ?? "a consultant who is no longer active" }
+      : null,
     uncoveredTabs: tabs.filter(covers),
     waitingUnassigned: waiting.filter((l) => !!l.campaign && covers(l.campaign)).length,
     lastRun: null,

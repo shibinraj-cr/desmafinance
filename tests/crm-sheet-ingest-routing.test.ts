@@ -107,6 +107,7 @@ describe("ingestSheetLeads — tab rules", () => {
         { leadId: "lead-old", fromStatusCode: "not_eligible" },
       ],
       TAB,
+      "Meta",
     );
     expect(res.routing).toEqual({ assigned: 1, takenOver: 1, leftWithOwner: 0, failed: 0 });
   });
@@ -136,6 +137,20 @@ describe("ingestSheetLeads — round-robin", () => {
     expect(routes.applySheetRoute).toHaveBeenCalledTimes(1);
     expect(rot.applyRotation).not.toHaveBeenCalled();
     expect(res.rotation).toBeUndefined();
+  });
+
+  it("lets an all-tabs Meta rule win too: every Meta tab goes to its consultant, none to the round-robin", async () => {
+    const ALL_META = { source: "meta", campaign: "", assigneeUserId: "bde-all", serviceId: null };
+    const res = await ingestSheetLeads({ sourceKey: "meta", campaign: OTHER_TAB, rows, dateFloor: null, routes: [ALL_META], rotation: ROTATION });
+    expect(routes.applySheetRoute).toHaveBeenCalledWith(ALL_META, expect.any(Array), OTHER_TAB, "Meta");
+    expect(rot.applyRotation).not.toHaveBeenCalled();
+    expect(res.rotation).toBeUndefined();
+  });
+
+  it("keeps a named tab's own rule over the all-tabs rule", async () => {
+    const ALL_META = { source: "meta", campaign: "", assigneeUserId: "bde-all", serviceId: null };
+    await ingestSheetLeads({ sourceKey: "meta", campaign: TAB, rows, dateFloor: null, routes: [ALL_META, RULE], rotation: ROTATION });
+    expect(routes.applySheetRoute).toHaveBeenCalledWith(RULE, expect.any(Array), TAB, "Meta");
   });
 
   it("hands a rule-less Meta tab's new and re-enquired leads to the round-robin, before the re-enquiries are folded", async () => {

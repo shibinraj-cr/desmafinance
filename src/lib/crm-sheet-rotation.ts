@@ -928,6 +928,11 @@ export type RotationStatus = {
   excludedTabs: string[];
   /** Meta tabs with their own "Auto-assign by tab" rule — not in the round-robin. */
   ruledTabs: string[];
+  /**
+   * An "All tabs" Meta rule: it takes every Meta lead no named-tab rule takes,
+   * so the round-robin has nothing left to hand out while it exists.
+   */
+  allTabsRule: { assigneeName: string } | null;
   /** Meta tabs seen with no rule and not left out — the round-robin hands these out. */
   uncoveredTabs: string[];
   /** Sheet Meta leads from the round-robin's tabs, last 24 h, still unowned. */
