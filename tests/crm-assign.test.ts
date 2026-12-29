@@ -48,7 +48,14 @@ function existing(assignedToId: string | null) {
 beforeEach(() => {
   vi.clearAllMocks();
   db.$transaction.mockImplementation(async (fn: (t: typeof tx) => unknown) => fn(tx));
-  db.leadPulseRole.findUnique.mockResolvedValue({ role: "l2", active: true, displayName: "BDE A", sendAssignIntro: true });
+  db.leadPulseRole.findUnique.mockResolvedValue({
+    role: "l2",
+    active: true,
+    displayName: "BDE A",
+    sendAssignIntro: true,
+    assignIntroPending: false,
+    user: { isActive: true },
+  });
   db.leadActivity.findFirst.mockResolvedValue(null);
   tx.lead.update.mockResolvedValue(ROW);
   tx.lead.updateMany.mockResolvedValue({ count: 1 });
