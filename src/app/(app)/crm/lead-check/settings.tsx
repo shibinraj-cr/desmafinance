@@ -197,7 +197,7 @@ export function LeadCheckSettings({ onClose, onSaved }: { onClose: () => void; o
               disabled={testing || !testTo.trim() || !view.cloudReady}
               onClick={sendTest}
               className="h-9 px-md rounded-lg border border-outline-variant text-label-sm font-semibold disabled:opacity-50"
-              title="Sends the template to this number so you can see it. Nothing is recorded and a tap on it does nothing."
+              title="Sends the check-in to this number. Tap a button on it to get the thank-you. It shows in the Inbox but is never counted on this dashboard."
             >
               {testing ? "Sending…" : "Send me a test"}
             </button>

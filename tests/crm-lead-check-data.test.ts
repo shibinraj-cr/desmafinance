@@ -5,7 +5,8 @@ const db = vi.hoisted(() => ({
   crmLeadCheckin: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn() },
   crmNotification: { createMany: vi.fn() },
   crmTask: { create: vi.fn() },
-  user: { findMany: vi.fn() },
+  user: { findMany: vi.fn(), findUnique: vi.fn() },
+  waConversation: { upsert: vi.fn() },
   waTemplate: { findFirst: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
@@ -28,7 +29,7 @@ vi.mock("@/lib/wa/send", () => ({ sendWaMessage }));
 const policy = vi.hoisted(() => ({ checkAutomatedSend: vi.fn(), logAutomatedSend: vi.fn(async () => undefined) }));
 vi.mock("@/lib/wa/send-policy", () => policy);
 
-import { handleLeadCheckinReply, runLeadCheckSweep } from "@/lib/crm-lead-check-data";
+import { handleLeadCheckinReply, runLeadCheckSweep, sendLeadCheckTest } from "@/lib/crm-lead-check-data";
 import type { WaInboundMessage } from "@/lib/wa/inbound";
 
 const H = 3_600_000;
@@ -321,5 +322,56 @@ describe("runLeadCheckSweep resilience", () => {
       where: { id: "ck1" },
       data: { status: "failed", detail: "Unexpected error: db hiccup" },
     });
+  });
+});
+
+describe("test send from Settings", () => {
+  const thanks = { satisfied: "Thanks {first_name} from {consultant}", need_info: "Info soon, {first_name}", not_contacted: "Sorry" };
+
+  beforeEach(() => {
+    settings.values.lead_check_thanks = JSON.stringify(thanks);
+    db.user.findUnique.mockResolvedValue({ username: "admin", leadPulseRole: null });
+    db.waConversation.upsert.mockResolvedValue({ id: "convT" });
+  });
+
+  it("goes through the number's chat, with buttons that name the sender and no check-in row", async () => {
+    const out = await sendLeadCheckTest({ toE164: "+919800000009", template: "lead_check_24h:en", userId: "u_admin" });
+    expect(out.ok).toBe(true);
+    expect(db.waConversation.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { phoneE164: "+919800000009" }, update: {} }));
+    expect(sendWaMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: "convT",
+        sentById: null,
+        recordActivity: false,
+        renderedBody: "Hi Test, has Admin contacted you?",
+        templateParams: expect.objectContaining({ "button.1.payload": "lhc:test-u_admin:need_info" }),
+      }),
+    );
+    expect(db.crmLeadCheckin.create).not.toHaveBeenCalled();
+    expect(policy.logAutomatedSend).not.toHaveBeenCalled();
+  });
+
+  it("passes on Meta's reason when the send is refused", async () => {
+    sendWaMessage.mockResolvedValue({ ok: false, reason: "send_failed", detail: "132001: does not exist in en" });
+    expect(await sendLeadCheckTest({ toE164: "+919800000009", template: "x:en", userId: "u_admin" })).toEqual({
+      ok: false,
+      detail: "132001: does not exist in en",
+    });
+  });
+
+  it("answers a tap with the thank-you and records, alerts and raises nothing", async () => {
+    const msg = { type: "button", body: "Not contacted yet", buttonPayload: "lhc:test-u_admin:satisfied", contextId: "wamid.T" } as WaInboundMessage;
+    expect(await handleLeadCheckinReply({ conversationId: "convT", msg, now })).toBe(true);
+    expect(sendWaMessage).toHaveBeenCalledWith({
+      conversationId: "convT",
+      sentById: null,
+      body: "Thanks Test from Admin",
+      recordActivity: false,
+    });
+    expect(db.crmLeadCheckin.findUnique).not.toHaveBeenCalled();
+    expect(db.crmLeadCheckin.updateMany).not.toHaveBeenCalled();
+    expect(db.crmNotification.createMany).not.toHaveBeenCalled();
+    expect(db.crmTask.create).not.toHaveBeenCalled();
+    expect(recordLeadActivity).not.toHaveBeenCalled();
   });
 });

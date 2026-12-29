@@ -27,6 +27,9 @@ import {
   fillThanks,
   isCrmMismatch,
   parseCheckinPayload,
+  TEST_CANDIDATE_NAME,
+  testCheckinId,
+  testCheckinSender,
   parseLeadCheckConfig,
   type CheckinAnswer,
   type LeadCheckConfig,
@@ -282,6 +285,66 @@ async function deliver(
   return "sent";
 }
 
+// ── Test send ───────────────────────────────────────────────────────────────
+
+/**
+ * Send the check-in to one number from Settings, through the same steps a
+ * candidate's goes through: it lands in that number's chat, and tapping a button
+ * brings the thank-you. No check-in row is written, so a test never counts on
+ * the dashboard, alerts anyone or raises a call task.
+ */
+export async function sendLeadCheckTest(opts: {
+  toE164: string;
+  template: string;
+  userId: string;
+}): Promise<{ ok: boolean; detail: string }> {
+  const provider = await getWaProvider();
+  if (provider.key !== "cloud") return { ok: false, detail: "WhatsApp is not on the Cloud API, so templates can't be sent." };
+
+  // One thread per number: reuse whichever exists, whoever's lead it is on.
+  const conversation = await prisma.waConversation.upsert({
+    where: { phoneE164: opts.toE164 },
+    create: { phoneE164: opts.toE164, status: "open" },
+    update: {},
+    select: { id: true },
+  });
+  const params = checkinTemplateParams({
+    checkinId: testCheckinId(opts.userId),
+    candidateName: TEST_CANDIDATE_NAME,
+    consultantName: await testConsultantName(opts.userId),
+  });
+  const sent = await sendWaMessage({
+    conversationId: conversation.id,
+    sentById: null,
+    template: opts.template,
+    templateParams: params,
+    renderedBody: await renderedCheckinBody(opts.template, params),
+    recordActivity: false,
+  });
+  return sent.ok
+    ? { ok: true, detail: "Sent. Tap a button on it: you should get the thank-you back, and both show in the Inbox." }
+    : { ok: false, detail: sent.detail || "WhatsApp refused it." };
+}
+
+async function testConsultantName(userId: string): Promise<string | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { username: true, leadPulseRole: { select: { displayName: true } } },
+  });
+  return user ? displayName(user) : null;
+}
+
+async function thankTestTap(opts: { conversationId: string; senderId: string; answer: CheckinAnswer }): Promise<void> {
+  const [cfg, consultantName] = await Promise.all([getLeadCheckConfig(), testConsultantName(opts.senderId)]);
+  const sent = await sendWaMessage({
+    conversationId: opts.conversationId,
+    sentById: null,
+    body: fillThanks(cfg.thanks[opts.answer], { candidateName: TEST_CANDIDATE_NAME, consultantName }),
+    recordActivity: false,
+  });
+  if (!sent.ok) logger.warn("lead_check_test_thanks_failed", { conversationId: opts.conversationId, detail: sent.detail });
+}
+
 // ── Answers ─────────────────────────────────────────────────────────────────
 
 /**
@@ -315,6 +378,11 @@ export async function handleLeadCheckinReply(input: {
   } as const;
 
   const parsed = parseCheckinPayload(msg.buttonPayload);
+  const testSender = testCheckinSender(parsed?.checkinId);
+  if (parsed && testSender) {
+    await thankTestTap({ conversationId: input.conversationId, senderId: testSender, answer: parsed.answer });
+    return true;
+  }
   let checkin = parsed ? await prisma.crmLeadCheckin.findUnique({ where: { id: parsed.checkinId }, select }) : null;
   if (!checkin && msg.contextId) {
     checkin = await prisma.crmLeadCheckin.findUnique({ where: { providerMessageId: msg.contextId }, select });
@@ -366,7 +434,11 @@ export async function handleLeadCheckinReply(input: {
     sentById: null,
     body: fillThanks(cfg.thanks[answer], { candidateName, consultantName: consultant }),
     recordActivity: false,
-  }).catch((e) => logger.warn("lead_check_thanks_failed", { checkinId: checkin!.id, message: String(e) }));
+  })
+    .then((r) => {
+      if (!r.ok) logger.warn("lead_check_thanks_failed", { checkinId: checkin!.id, message: r.detail });
+    })
+    .catch((e) => logger.warn("lead_check_thanks_failed", { checkinId: checkin!.id, message: String(e) }));
 
   await raiseAlerts({
     checkinId: checkin.id,
