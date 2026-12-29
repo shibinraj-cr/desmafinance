@@ -13,9 +13,11 @@ import type { TextItem } from "./parsers/base";
 export const MAX_PDF_BYTES = 25 * 1024 * 1024;
 
 /** Cheap structural checks before anything else touches the bytes. */
-export function assertLooksLikePdf(buf: Uint8Array): void {
+export function assertLooksLikePdf(buf: Uint8Array, maxBytes = MAX_PDF_BYTES): void {
   if (buf.byteLength === 0) throw new BankAutomationError("PDF_INVALID", "Downloaded file is empty");
-  if (buf.byteLength > MAX_PDF_BYTES) throw new BankAutomationError("PDF_INVALID", "Downloaded file is larger than 25 MB");
+  if (buf.byteLength > maxBytes) {
+    throw new BankAutomationError("PDF_INVALID", `Downloaded file is larger than ${Math.round(maxBytes / 1024 / 1024)} MB`);
+  }
   const head = Buffer.from(buf.subarray(0, 1024)).toString("latin1");
   if (!head.includes("%PDF-")) {
     const looksHtml = /<html|<!doctype/i.test(head);
@@ -36,8 +38,9 @@ type PdfJsTextItem = { str?: string; transform?: number[]; width?: number };
 export async function extractTextItems(
   buf: Uint8Array,
   password: string | null,
+  maxBytes = MAX_PDF_BYTES,
 ): Promise<{ items: TextItem[]; pages: number; encrypted: boolean }> {
-  assertLooksLikePdf(buf);
+  assertLooksLikePdf(buf, maxBytes);
   const { getDocumentProxy } = await import("unpdf");
 
   // pdf.js transfers (detaches) the buffer it is given; hand it copies.

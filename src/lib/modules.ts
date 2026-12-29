@@ -121,6 +121,9 @@ export const MODULES: AppModule[] = [
       // What DesGro owes the director for expenses on the director's personal
       // card, and the bank payments that repay it. Finance Manager only.
       { href: "/finance/director-card", label: "Director's Card", icon: "credit_card", group: "MONEY OUT", adminOnly: true },
+      // Meta's ad charges (daily, from its API) and their GST invoices (uploaded
+      // PDF). A register only: nothing here posts to the ledger.
+      { href: "/finance/meta-bills", label: "Meta Bills", icon: "receipt", group: "MONEY OUT", adminOnly: true },
       // Bank data: granted to a role deliberately, never by default (the New
       // Role form leaves it unticked). Approver roles with the grant also get
       // the manage actions — see src/lib/bank/access.ts.

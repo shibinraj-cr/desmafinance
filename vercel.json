@@ -102,6 +102,10 @@
       "schedule": "*/5 * * * *"
     },
     {
+      "path": "/api/cron/meta-bills",
+      "schedule": "0 3 * * *"
+    },
+    {
       "path": "/api/cron/crm-lifecycle",
       "schedule": "50 2 * * *"
     }
