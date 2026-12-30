@@ -25,6 +25,7 @@ import {
   type RotationConfig,
   type RotationOutcome,
 } from "./crm-sheet-rotation";
+import { linkMetaLeadIds, noteNumericMetaLeadIds, readMetaLeadId } from "./crm-meta-lead-id";
 import {
   recordReInquiry,
   resolveReInquiryContext,
@@ -83,6 +84,8 @@ export type MappedLead = {
   createdAt: Date | null;
   extra: Record<string, string>;
   externalKey: string;
+  /** Meta's id for this form entry, or null when the sheet has none usable. */
+  metaLeadId: string | null;
 };
 
 function cell(row: SheetRow, lowerToActual: Map<string, string>, keys: string[]): string {
@@ -168,7 +171,10 @@ export function mapSheetRow(config: SheetSourceConfig, campaign: string, row: Sh
     name: candidateName,
   });
 
-  return { candidateName, email, phone, phoneE164, emailKey, createdAt, extra, externalKey };
+  // Not part of externalKey: adding the column to a sheet must not make old rows look new.
+  const metaLeadId = config.key === META_ROTATION_SOURCE ? readMetaLeadId(row).id : null;
+
+  return { candidateName, email, phone, phoneE164, emailKey, createdAt, extra, externalKey, metaLeadId };
 }
 
 /**
@@ -270,6 +276,14 @@ export async function ingestSheetLeads(opts: {
       errorRows,
     };
   }
+
+  // Every row's Meta id, whatever became of the row: a repeat enquiry's id is as
+  // real as a new lead's. Last, and never throws, so it can't cost us a lead.
+  const saveMetaLeadIds = async () => {
+    if (config.key !== META_ROTATION_SOURCE) return;
+    await linkMetaLeadIds(mapped, opts.campaign);
+    await noteNumericMetaLeadIds(opts.rows.filter((row) => readMetaLeadId(row).wasNumber).length, opts.campaign);
+  };
 
   const [defStatus, source, quals] = await Promise.all([
     resolveDefaultStatus(),
@@ -390,6 +404,7 @@ export async function ingestSheetLeads(opts: {
 
   const reInquiryTotal = reInquiriesExisting.length + reInquiriesWithinBatch.length;
   if (toCreate.length === 0 && reInquiryTotal === 0) {
+    await saveMetaLeadIds();
     return {
       received,
       inserted: 0,
@@ -516,6 +531,8 @@ export async function ingestSheetLeads(opts: {
       config.label,
     );
   }
+
+  await saveMetaLeadIds();
 
   return {
     received,

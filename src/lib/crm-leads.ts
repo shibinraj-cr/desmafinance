@@ -220,6 +220,8 @@ export type LeadFilterParams = {
    * picks union, so "Junk + overdue" is one list of both.
    */
   quality?: MultiFilterValue;
+  /** Qualified in the last N days, or ever ("any"). Admin and Marketing Admin only. */
+  qualified?: string;
   country?: MultiFilterValue;
   studyDestination?: MultiFilterValue;
   /**
@@ -605,6 +607,10 @@ export function buildLeadWhere(p: LeadFilterParams): Prisma.LeadWhereInput {
   if (idle.length > 0) and.push({ OR: idle });
   const quality = qualityClauses(p.quality, now);
   if (quality.length > 0) and.push({ OR: quality });
+  if (p.qualified === "any") and.push({ qualified: { isNot: null } });
+  else if (p.qualified === "7" || p.qualified === "30") {
+    and.push({ qualified: { is: { qualifiedAt: { gte: new Date(now.getTime() - Number(p.qualified) * 86_400_000) } } } });
+  }
   const q = p.q?.trim();
   if (q) where.OR = leadSearchClauses(q);
   if (p.from || p.to) {
@@ -657,7 +663,7 @@ function readOne(sp: LeadQuerySource, key: string): string | undefined {
  */
 export function leadFilterParamsFromQuery(
   sp: LeadQuerySource,
-  opts: { isBde: boolean; userId: string },
+  opts: { isBde: boolean; userId: string; canSeeQualified?: boolean },
 ): LeadFilterParams {
   const range = rangeFor(
     parsePeriod({
@@ -685,6 +691,8 @@ export function leadFilterParamsFromQuery(
     temperature: readAll(sp, "temperature"),
     substatus: readAll(sp, "substatus"),
     quality: readAll(sp, "quality"),
+    // The label stays off consultants' screens during the trial, typed URLs included.
+    qualified: opts.canSeeQualified ? readOne(sp, "qualified") : undefined,
     country: readAll(sp, "country"),
     studyDestination: readAll(sp, "studyDestination"),
     task: readAll(sp, "task"),

@@ -779,6 +779,7 @@ export function LeadsTable({
   masters,
   access,
   templates,
+  qualifiedOn = {},
 }: {
   leads: LeadRow[];
   total: number;
@@ -787,6 +788,8 @@ export function LeadsTable({
   masters: Masters;
   access: LeadsAccess;
   templates: MessageTemplateDTO[];
+  /** Lead id to the day it Qualified. Empty unless the viewer may see it. */
+  qualifiedOn?: Record<string, string>;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -949,6 +952,7 @@ export function LeadsTable({
     picked("campaign").length > 0 ||
     picked("temperature").length > 0 ||
     picked("quality").length > 0 ||
+    (access.canBulkStatus && !!search.get("qualified")) ||
     picked("substatus").length > 0 ||
     picked("country").length > 0 ||
     picked("studyDestination").length > 0 ||
@@ -1024,7 +1028,16 @@ export function LeadsTable({
         ),
     },
     { id: "status", label: "Stage", className: "", render: (l) => <StatusPill status={l.status} /> },
-    { id: "substatus", label: "Status", className: "", render: (l) => <StatusCell lead={l} /> },
+    { id: "substatus", label: "Status", className: "", render: (l) => (
+        <>
+          <StatusCell lead={l} />
+          {qualifiedOn[l.id] && (
+            <div className="text-label-sm text-on-surface-variant whitespace-nowrap">
+              Qualified {new Date(qualifiedOn[l.id]).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}
+            </div>
+          )}
+        </>
+      ) },
     {
       id: "temperature",
       label: "Temperature",
@@ -1368,6 +1381,20 @@ export function LeadsTable({
           onChange={(next) => update({ quality: next })}
         />
 
+        {access.canBulkStatus && (
+          <select
+            aria-label="Qualified"
+            value={search.get("qualified") ?? ""}
+            onChange={(e) => update({ qualified: e.target.value || null })}
+            className="h-9 px-sm rounded-lg border border-outline-variant bg-surface-container-lowest text-label-sm text-on-surface"
+          >
+            <option value="">Qualified or not</option>
+            <option value="7">Qualified in last 7 days</option>
+            <option value="30">Qualified in last 30 days</option>
+            <option value="any">Qualified, any date</option>
+          </select>
+        )}
+
         {/* The cross-stage filter. Picking "Details Sent and Not Responding"
             here returns those leads from EVERY stage — the reason the field
             exists. The group rides along as a hint so a long list stays
@@ -1440,7 +1467,7 @@ export function LeadsTable({
         {anyFilter && (
           <button
             type="button"
-            onClick={() => update({ status: null, substatus: null, source: null, service: null, qualification: null, assignee: null, campaign: null, temperature: null, quality: null, country: null, studyDestination: null, task: null, idle: null, ageMin: null, ageMax: null, assignedOn: null, from: null, to: null, period: null, enrolledFrom: null, enrolledTo: null, q: null })}
+            onClick={() => update({ status: null, substatus: null, source: null, service: null, qualification: null, assignee: null, campaign: null, temperature: null, quality: null, qualified: null, country: null, studyDestination: null, task: null, idle: null, ageMin: null, ageMax: null, assignedOn: null, from: null, to: null, period: null, enrolledFrom: null, enrolledTo: null, q: null })}
             className="h-9 px-md rounded-lg border border-outline-variant text-label-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition"
           >
             Clear all

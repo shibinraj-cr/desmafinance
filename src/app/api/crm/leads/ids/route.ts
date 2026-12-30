@@ -34,7 +34,7 @@ export const GET = withApiHandler(async (req: Request) => {
     throw forbidden();
   }
 
-  const baseWhere = buildLeadWhere(leadFilterParamsFromQuery(sp, { isBde: access.isBde, userId }));
+  const baseWhere = buildLeadWhere(leadFilterParamsFromQuery(sp, { isBde: access.isBde, userId, canSeeQualified: access.canBulkStatus }));
   // Emailable = matching AND has a non-empty email.
   const emailableWhere: Prisma.LeadWhereInput = {
     AND: [baseWhere, { email: { not: null } }, { NOT: { email: "" } }],

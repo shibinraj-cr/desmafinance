@@ -193,7 +193,7 @@ describe("CRM_GUIDE_CHANGES", () => {
     const only = sections.filter((s) => s.id === "quality");
     expect(changesFor(only).every((c) => c.section === "quality")).toBe(true);
     expect(sectionUpdatedOn("quality", CRM_GUIDE_CHANGES)).toBe("2026-10-24");
-    expect(sectionUpdatedOn("stages", CRM_GUIDE_CHANGES)).toBeNull();
+    expect(sectionUpdatedOn("new-lead", CRM_GUIDE_CHANGES)).toBeNull();
   });
 });
 

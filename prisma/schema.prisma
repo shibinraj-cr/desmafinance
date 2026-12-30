@@ -3359,6 +3359,10 @@ model Lead {
   contactAssignments    CrmLeadAssignment[]
   checkins              CrmLeadCheckin[]
   detailsChase          WaDetailsChase?
+  // Meta's own ids for this lead's form entries, one per submission.
+  metaLeadLinks         MetaLeadLink[]
+  // Set once, by the hourly job, when the lead first met the Qualified rule.
+  qualified             CrmQualifiedLead?
   // Handovers this lead was created from ('created') or matched to ('duplicate').
   handovers             CrmLeadHandover[]
 
@@ -7834,4 +7838,40 @@ model MetaBillUpload {
   uploadedById String?
   createdAt    DateTime   @default(now())
   bills        MetaBill[]
+}
+
+/// Meta's id for one lead-form submission, tied to the lead it landed on. One
+/// lead can hold several: a candidate who enquires again gets a new id. Kept as
+/// text because the ids are longer than a JavaScript number can hold exactly.
+/// Nothing is sent to Meta from here.
+model MetaLeadLink {
+  metaLeadId  String    @id
+  leadId      String
+  lead        Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// The form's own date, when the sheet carried one.
+  submittedAt DateTime?
+  /// The sheet tab it came from.
+  campaign    String?
+  capturedAt  DateTime  @default(now())
+
+  @@index([leadId])
+  @@index([capturedAt])
+}
+
+/// A lead that met the Qualified rule (src/lib/crm-qualified.ts): counselled,
+/// with a service, a qualification and a dated follow-up. Written once by the
+/// hourly job and never edited, so later changes to the lead don't rewrite it.
+/// Internal only: nothing is sent to Meta.
+model CrmQualifiedLead {
+  leadId       String   @id
+  lead         Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// When the lead was marked Counselling Done.
+  counselledAt DateTime
+  /// When the last of the required facts was in place.
+  qualifiedAt  DateTime
+  /// Who marked it. No relation, so the record outlives the user.
+  markedById   String?
+  recordedAt   DateTime @default(now())
+
+  @@index([qualifiedAt])
 }

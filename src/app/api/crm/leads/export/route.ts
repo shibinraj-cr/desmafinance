@@ -32,7 +32,7 @@ export const GET = withApiHandler(async (req: Request) => {
   if (!access.canViewLeads) throw forbidden();
 
   const sp = new URL(req.url).searchParams;
-  const where = buildLeadWhere(leadFilterParamsFromQuery(sp, { isBde: access.isBde, userId }));
+  const where = buildLeadWhere(leadFilterParamsFromQuery(sp, { isBde: access.isBde, userId, canSeeQualified: access.canBulkStatus }));
 
   const rows = await prisma.lead.findMany({
     where,
