@@ -430,6 +430,7 @@ export const CRM_GUIDE_EXCLUDED: Record<string, string> = {
   "/crm/voxbay-reconcile": "Admin / Marketing Admin tool.",
   "/crm/settings": "Admin setup.",
   "/crm/settings/whatsapp-connect": "Admin setup.",
+  "/crm/settings/phones": "Admin setup.",
   "/crm/team/bde-enrollment": "Admin money view.",
   "/crm/team/lead-quality": "Admin / Marketing Admin report.",
 };

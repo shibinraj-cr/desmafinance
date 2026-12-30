@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { TopBar } from "@/components/TopBar";
 import { prisma } from "@/lib/prisma";
@@ -44,6 +45,9 @@ export default async function CrmSettingsPage() {
     <>
       <TopBar title="CRM Settings" subtitle="Reference data & integrations" />
       <div className="p-margin space-y-lg">
+        <Link href="/crm/settings/phones" className="inline-block text-label-sm font-semibold text-primary hover:underline">
+          BDE phones: which ones can record calls →
+        </Link>
         <SettingsClient
           statuses={statuses.map((s) => ({
             id: s.id,
