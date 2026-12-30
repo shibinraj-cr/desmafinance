@@ -43,6 +43,10 @@ export const SHEET_LEADS_ROUTES_KEY = "sheet_leads_routes";
  */
 export const SHEET_LEADS_ROTATION_KEY = "sheet_leads_rotation";
 export const SHEET_LEADS_ROTATION_STATE_KEY = "sheet_leads_rotation_state";
+/** Last time a Meta sheet sent lead ids as numbers, which rounds them: JSON {at, rows, campaign}. */
+export const META_LEAD_ID_PROBLEM_KEY = "meta_lead_id_problem";
+/** Last run of the Qualified job: JSON {at, checked, recorded}. */
+export const CRM_QUALIFIED_RUN_KEY = "crm_qualified_last_run";
 
 /**
  * User id of the CRM/marketing supervisor who is notified (and owns the

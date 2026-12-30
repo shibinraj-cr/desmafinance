@@ -51,7 +51,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: SP }) 
 
   const requestedPage = Math.max(1, parseInt(str(searchParams, "page") || "1", 10) || 1);
   const sort = leadSortFromQuery(searchParams);
-  const filters = leadFilterParamsFromQuery(searchParams, { isBde: access.isBde, userId });
+  const filters = leadFilterParamsFromQuery(searchParams, { isBde: access.isBde, userId, canSeeQualified: access.canBulkStatus });
   const where = buildLeadWhere(filters);
 
   // Clamp the page against the result size so a stale `page` (e.g. left over
@@ -133,6 +133,12 @@ export default async function LeadsPage({ searchParams }: { searchParams: SP }) 
     countries: countryGroups.map((g) => g.country).filter((c): c is string => !!c),
     studyDestinations: destinationGroups.map((g) => g.studyDestination).filter((c): c is string => !!c),
   };
+  // Kept out of the lead rows themselves, so consultants' pages never carry it.
+  const qualifiedOn: Record<string, string> = {};
+  if (access.canBulkStatus) {
+    const q = await prisma.crmQualifiedLead.findMany({ where: { leadId: { in: rows.map((r) => r.id) } }, select: { leadId: true, qualifiedAt: true } });
+    for (const x of q) qualifiedOn[x.leadId] = x.qualifiedAt.toISOString();
+  }
   const accessProps = {
     canCreate: access.canCreateLeads,
     referralLeadsOnly: access.referralLeadsOnly,
@@ -173,6 +179,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: SP }) 
           masters={masters}
           access={accessProps}
           templates={emailTemplates}
+          qualifiedOn={qualifiedOn}
         />
       </div>
     </>

@@ -67,11 +67,11 @@ export const POST = withApiHandler(async (req: Request, { params }: { params: { 
   const now = new Date();
 
   // Status (the conversation state).
-  let subStatus: { id: string; label: string } | null = null;
+  let subStatus: { id: string; code: string; label: string } | null = null;
   if (d.subStatusId && d.subStatusId !== lead.subStatusId) {
     subStatus = await prisma.crmLeadSubStatus.findFirst({
       where: { id: d.subStatusId, active: true },
-      select: { id: true, label: true },
+      select: { id: true, code: true, label: true },
     });
     if (!subStatus) throw badRequest("Unknown or inactive status", "invalid_sub_status");
   }
@@ -129,7 +129,7 @@ export const POST = withApiHandler(async (req: Request, { params }: { params: { 
       actorId: userId,
       type: "SUB_STATUS_CHANGED",
       summary: `Status: ${lead.subStatus?.label ?? "—"} → ${subStatus.label}`,
-      metadata: { fromLabel: lead.subStatus?.label ?? "—", toLabel: subStatus.label },
+      metadata: { fromLabel: lead.subStatus?.label ?? "—", toLabel: subStatus.label, toCode: subStatus.code },
     });
   }
   if (followUp) {
