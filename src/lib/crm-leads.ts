@@ -66,6 +66,8 @@ export type LeadRow = {
   campaign: string | null;
   /** Hot / Warm / Cold rating (`'hot' | 'warm' | 'cold'`), or null if unrated. */
   temperature: LeadTemperature | null;
+  /** The candidate asked us not to share their progress with Meta. */
+  metaShareOptOut: boolean;
   /** The consultant's verdict on the enquiry — see crm-lead-quality.ts. */
   quality: {
     rating: LeadQualityRating | null;
@@ -138,6 +140,7 @@ export function serializeLead(l: LeadWithRels): LeadRow {
     party: l.party ? { id: l.party.id, name: l.party.name } : null,
     campaign: l.campaign,
     temperature: normalizeTemperature(l.temperature),
+    metaShareOptOut: l.metaShareOptOut,
     quality: {
       rating: normalizeQuality(l.qualityRating),
       reason: l.qualityReason ? { id: l.qualityReason.id, label: l.qualityReason.label } : null,

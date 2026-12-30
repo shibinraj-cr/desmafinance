@@ -47,6 +47,10 @@ export const SHEET_LEADS_ROTATION_STATE_KEY = "sheet_leads_rotation_state";
 export const META_LEAD_ID_PROBLEM_KEY = "meta_lead_id_problem";
 /** Last run of the Qualified job: JSON {at, checked, recorded}. */
 export const CRM_QUALIFIED_RUN_KEY = "crm_qualified_last_run";
+/** Meta Conversions API: JSON {datasetId, enabled, liveSince}, the sealed token, and the last run. */
+export const META_CAPI_CONFIG_KEY = "meta_capi_config";
+export const META_CAPI_TOKEN_KEY = "meta_capi_token_sealed";
+export const META_CAPI_RUN_KEY = "meta_capi_last_run";
 
 /**
  * User id of the CRM/marketing supervisor who is notified (and owns the

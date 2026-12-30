@@ -3,7 +3,7 @@
 /**
  * "Qualified leads": Settings → Lead Capture. Read-only numbers for the trial:
  * how many Meta leads carry Meta's id, and how many meet the Qualified rule
- * (src/lib/crm-qualified.ts). Nothing on this card, or behind it, sends to Meta.
+ * (src/lib/crm-qualified.ts). Sending is on the card below it (meta-capi.tsx).
  */
 import { useEffect, useState } from "react";
 import type { QualifiedReport } from "@/lib/crm-qualified-data";
@@ -47,7 +47,7 @@ export function QualifiedCard() {
         <div className="text-label-sm text-on-surface font-semibold">Qualified leads (trial)</div>
         <p className="text-label-sm text-on-surface-variant mt-[2px]">
           DesGro marks a lead Qualified by itself, 24 hours after it has all of these: status Counselling Done, a
-          service, a qualification and a next follow-up. Leads rated Poor or Junk are left out. Nothing is sent to Meta.
+          service, a qualification and a next follow-up. Leads rated Poor or Junk are left out.
         </p>
       </div>
 

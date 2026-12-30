@@ -3361,6 +3361,8 @@ model Lead {
   detailsChase          WaDetailsChase?
   // Meta's own ids for this lead's form entries, one per submission.
   metaLeadLinks         MetaLeadLink[]
+  /// The candidate asked us not to share their progress with Meta.
+  metaShareOptOut       Boolean               @default(false)
   // Set once, by the hourly job, when the lead first met the Qualified rule.
   qualified             CrmQualifiedLead?
   // Handovers this lead was created from ('created') or matched to ('duplicate').
@@ -7853,9 +7855,30 @@ model MetaLeadLink {
   /// The sheet tab it came from.
   campaign    String?
   capturedAt  DateTime  @default(now())
+  capiEvents  MetaCapiEvent[]
 
   @@index([leadId])
   @@index([capturedAt])
+}
+
+/// One milestone of one form entry, queued for Meta's Conversions API
+/// (src/lib/meta-capi.ts). The id is also Meta's event_id, so a retry can never
+/// count twice.
+model MetaCapiEvent {
+  id         String       @id
+  metaLeadId String
+  link       MetaLeadLink @relation(fields: [metaLeadId], references: [metaLeadId], onDelete: Cascade)
+  /// "lead" | "qualified" | "documents" | "good" | "pipeline" | "enrolled"
+  milestone  String
+  occurredAt DateTime
+  /// "pending" | "sent" | "failed" | "expired" | "withheld"
+  status     String       @default("pending")
+  error      String?
+  sentAt     DateTime?
+  createdAt  DateTime     @default(now())
+
+  @@index([status, occurredAt])
+  @@index([metaLeadId])
 }
 
 /// A lead that met the Qualified rule (src/lib/crm-qualified.ts): counselled,

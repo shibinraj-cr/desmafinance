@@ -100,6 +100,8 @@ const PatchSchema = z.object({
     z.enum(LEAD_TEMPERATURE_VALUES as [string, ...string[]]).nullable().optional(),
   ),
   extra: z.record(z.string()).nullable().optional(),
+  /** The candidate asked us not to share their progress with Meta. */
+  metaShareOptOut: z.boolean().optional(),
   /**
    * Lead quality (see crm-lead-quality.ts). Sent alone by the rating band, or
    * together with `statusId` by the close dialog, so closing a lead and rating
@@ -125,6 +127,7 @@ const FIELD_LABELS: Record<string, string> = {
   studyDestination: "Study Destination",
   temperature: "Temperature",
   extra: "Extra info",
+  metaShareOptOut: "Don't share with Meta",
 };
 
 export const PATCH = withApiHandler(async (req: Request, { params }: Ctx) => {
@@ -231,6 +234,10 @@ export const PATCH = withApiHandler(async (req: Request, { params }: Ctx) => {
   if (d.temperature !== undefined && clean(d.temperature) !== existing.temperature) {
     update.temperature = clean(d.temperature);
     fieldDiff.temperature = { from: existing.temperature, to: clean(d.temperature) };
+  }
+  if (d.metaShareOptOut !== undefined && d.metaShareOptOut !== existing.metaShareOptOut) {
+    update.metaShareOptOut = d.metaShareOptOut;
+    fieldDiff.metaShareOptOut = { from: existing.metaShareOptOut, to: d.metaShareOptOut };
   }
   if (d.extra !== undefined) {
     const next = d.extra ?? null;

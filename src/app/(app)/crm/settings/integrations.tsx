@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { MetaRotationCard } from "./meta-rotation";
 import { QualifiedCard } from "./qualified";
+import { MetaCapiCard } from "./meta-capi";
 
 type Source = {
   key: string;
@@ -492,6 +493,8 @@ export function IntegrationsCard() {
           <MetaRotationCard refreshKey={data.routes.map((r) => `${r.source}|${r.campaign}`).join("\n")} />
 
           <QualifiedCard />
+
+          <MetaCapiCard />
 
           {/* Apps Script */}
           <div>
