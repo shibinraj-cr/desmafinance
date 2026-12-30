@@ -3,7 +3,14 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { REMARKETING_MIN_ATTEMPT_DAYS, REMARKETING_MIN_CALL_DAYS, REMARKETING_MIN_DAYS } from "@/lib/crm-remarketing-rule";
+import {
+  REMARKETING_LATE_GAP_DAYS,
+  REMARKETING_LIGHT_ATTEMPT_DAYS,
+  REMARKETING_MIN_ATTEMPT_DAYS,
+  REMARKETING_MIN_CALL_DAYS,
+  REMARKETING_MIN_DAYS,
+} from "@/lib/crm-remarketing-rule";
+import { istDayKey } from "@/lib/dates";
 import type { LifecycleLead, LifecycleReviewLead, LifecycleRule } from "@/lib/crm-lifecycle";
 
 type Config = { followUpEnabled: boolean; remarketingEnabled: boolean; followUpSince: string | null };
@@ -40,11 +47,14 @@ async function post(body: unknown): Promise<Record<string, unknown>> {
 export function LifecycleClient({
   rules,
   entryRuleOn,
+  entryRuleSince,
   initial,
   ifEnabled,
 }: {
   rules: Rules;
   entryRuleOn: boolean;
+  /** When the full rule started (ISO); older leads are on the lighter one. */
+  entryRuleSince: string | null;
   initial: Preview;
   ifEnabled: Preview;
 }) {
@@ -151,9 +161,13 @@ export function LifecycleClient({
             <input type="checkbox" className="mt-1" checked={entryRule} onChange={(e) => setEntryRule(e.target.checked)} />
             <span>
               <strong>Before Re-marketing: {REMARKETING_MIN_DAYS} days.</strong> A consultant can move a lead to
-              Re-marketing (or the central pool) only after {REMARKETING_MIN_DAYS} days with it, contact attempts on{" "}
-              {REMARKETING_MIN_ATTEMPT_DAYS} different days including calls on {REMARKETING_MIN_CALL_DAYS}, and a note
-              giving the reason. Opening a WhatsApp chat doesn&apos;t count. On by default; admins and the Marketing Admin
+              Re-marketing (or the central pool) only after {REMARKETING_MIN_DAYS} days with it, contact on{" "}
+              {REMARKETING_MIN_ATTEMPT_DAYS} different days (calls on at least {REMARKETING_MIN_CALL_DAYS}, and two of the
+              days after the first week, {REMARKETING_LATE_GAP_DAYS} or more days apart), and a note giving the reason.
+              {entryRuleSince
+                ? ` Leads assigned before ${istDayKey(entryRuleSince)}, when this started, need ${REMARKETING_LIGHT_ATTEMPT_DAYS} different days instead.`
+                : ""}{" "}
+              Switching it back on starts it again from that day. Opening a WhatsApp chat doesn&apos;t count. On by default; admins and the Marketing Admin
               are not held to it.
             </span>
           </label>
