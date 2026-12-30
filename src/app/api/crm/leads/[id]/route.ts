@@ -249,23 +249,26 @@ export const PATCH = withApiHandler(async (req: Request, { params }: Ctx) => {
   // Cross-stage STATUS. Kept out of `fieldDiff` because it gets its own, more
   // readable timeline entry below — and because the two clocks it resets are the
   // interesting part, not the id.
-  let subStatusChange: { fromLabel: string; toLabel: string } | null = null;
+  // `toCode` is what the Qualified rule reads: an admin can rename a status, never its code.
+  let subStatusChange: { fromLabel: string; toLabel: string; toCode: string | null } | null = null;
   if (d.subStatusId !== undefined && clean(d.subStatusId) !== existing.subStatusId) {
     const nextId = clean(d.subStatusId);
     let nextLabel = "—";
+    let nextCode: string | null = null;
     if (nextId) {
       const next = await prisma.crmLeadSubStatus.findFirst({
         where: { id: nextId, active: true },
-        select: { label: true },
+        select: { label: true, code: true },
       });
       if (!next) throw badRequest("Unknown or inactive status", "invalid_sub_status");
       nextLabel = next.label;
+      nextCode = next.code;
     }
     update.subStatusId = nextId;
     // The clock restarts: time-in-status is measured from this moment, so an
     // ageing "Not Responding" resets the day the consultant changes it.
     update.subStatusSince = nextId ? new Date() : null;
-    subStatusChange = { fromLabel: existing.subStatus?.label ?? "—", toLabel: nextLabel };
+    subStatusChange = { fromLabel: existing.subStatus?.label ?? "—", toLabel: nextLabel, toCode: nextCode };
   }
 
   // Recompute the normalized phone + dedupe key if email or phone changed.

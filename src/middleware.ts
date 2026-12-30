@@ -77,6 +77,10 @@ export const config = {
     // signing has no Desgro login; the link token plus a one-time code is the
     // credential, rate-limited and audited; `verify/` + `api/verify/` — anyone
     // may check a signed file's fingerprint, and it returns nothing personal),
+    // the marketing agency portal (`agency` + `api/agency/` — an agency is not a
+    // Desgro user; it signs in with its own login and session cookie, and
+    // reaches only the name-free lead figures in src/lib/agency-dashboard.ts.
+    // Managing those logins is under api/crm, which stays gated),
     // finance document share links (`share/` + `api/share/` — an auditor or
     // bank given a download link has no Desgro login; the random token in the
     // URL is the credential, scoped to one document or folder, time-boxed and
@@ -87,6 +91,6 @@ export const config = {
     // fold onto an existing one, and answers every outcome the same way),
     // Next.js internal asset routes, and any file with
     // an extension (/desfin.png, /favicon.ico, fonts).
-    "/((?!login|api/auth|api/health|api/whoami|api/performance/whatsapp/ingest|api/performance/holidays|api/integrations|api/crm/integrations/wabis/inbound|api/crm/integrations/wabis/delivery-status|api/crm/wa/webhook|api/crm/ig/webhook|api/crm/voxbay/webhook|psych/test|api/psych/test|privacy-policy|terms|careers|api/careers|offer|api/offer|partners|api/partners|api/hiring/calendar|api/wa-media|api/cron|share/|api/share/|sign/|api/sign/|verify/|api/verify/|r/|api/referral/|_next/static|_next/image|.*\\..*).*)",
+    "/((?!login|api/auth|api/health|api/whoami|api/performance/whatsapp/ingest|api/performance/holidays|api/integrations|api/crm/integrations/wabis/inbound|api/crm/integrations/wabis/delivery-status|api/crm/wa/webhook|api/crm/ig/webhook|api/crm/voxbay/webhook|psych/test|api/psych/test|privacy-policy|terms|careers|api/careers|offer|api/offer|partners|api/partners|agency$|api/agency/|api/hiring/calendar|api/wa-media|api/cron|share/|api/share/|sign/|api/sign/|verify/|api/verify/|r/|api/referral/|_next/static|_next/image|.*\\..*).*)",
   ],
 };

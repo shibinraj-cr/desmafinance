@@ -42,6 +42,10 @@
       "schedule": "*/5 * * * *"
     },
     {
+      "path": "/api/cron/crm-qualified",
+      "schedule": "20 * * * *"
+    },
+    {
       "path": "/api/cron/wa-media-archive",
       "schedule": "45 1 * * *"
     },

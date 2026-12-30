@@ -18,6 +18,7 @@
 // If the change is something a BDE must know, add or adjust a crmGuideQuiz
 // question too; the training module picks it up on its own.
 
+import { COUNSELLED_RULE } from "./crm-qualified";
 import { MODULES, ROLE_PERMISSIONS } from "./modules";
 import { LEAD_TEMPERATURES, QUALIFICATION_OTHER_MAX, STATUS_STALE_DAYS, TASK_TYPES } from "./crm";
 import { LEAD_QUALITIES, QUALITY_DUE_AFTER_DAYS, QUALITY_REMIND_EVERY_MINUTES } from "./crm-lead-quality";
@@ -150,6 +151,13 @@ export type GuideChange = { date: string; section: string; title: string; detail
  * is the GuideSection id it updates (drives the "Updated" pill).
  */
 export const CRM_GUIDE_CHANGES: GuideChange[] = [
+  {
+    date: "2026-12-30",
+    section: "stages",
+    title: "What Counselling Done means",
+    detail:
+      "Use the status **Counselling Done** only after a real two-way call or chat where you confirmed the qualification, the candidate wants a service we offer, and you agreed a next step with a date. The lead page now shows what is still blank: service, qualification or next follow-up.",
+  },
   {
     date: "2026-12-29",
     section: "time-limits",
@@ -581,6 +589,11 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
         ...(f.statusGroups.length
           ? [{ kind: "table" as const, title: "Statuses, by group", head: ["Group", "Statuses"], rows: f.statusGroups.map((g) => [g.group, g.labels.join(" · ")]) }]
           : []),
+        {
+          kind: "tips",
+          title: "Counselling Done: all four must be true",
+          items: [...COUNSELLED_RULE],
+        },
         {
           kind: "text",
           text:

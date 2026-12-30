@@ -1,5 +1,6 @@
 "use client";
 
+import { COUNSELLED_RULE, MISSING_LABEL, type MissingDetail } from "@/lib/crm-qualified";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
@@ -377,6 +378,7 @@ export function LeadDetail({
   referral,
   enrollment = null,
   waDetails = null,
+  counsellingMissing = null,
 }: {
   lead: LeadRow;
   notes: NoteRow[];
@@ -396,6 +398,8 @@ export function LeadDetail({
   enrollment?: EnrollmentDTO | null;
   /** What the WhatsApp details auto-ask filled or suggests (src/lib/crm-wa-chase-data.ts). */
   waDetails?: LeadWaDetails | null;
+  /** Set while the status is Counselling Done: what the lead still lacks (may be empty). */
+  counsellingMissing?: MissingDetail[] | null;
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<"overview" | "tasks" | "transactions" | "whatsapp" | "instagram" | "history">("overview");
@@ -549,6 +553,7 @@ export function LeadDetail({
         <>
           <StageBar lead={lead} statuses={masters.statuses} canEdit={canEdit} onQualityRequired={requireQuality} />
           <StatusBar lead={lead} subStatuses={masters.subStatuses} canEdit={canEdit} />
+          {canEdit && counsellingMissing && <CounsellingNote missing={counsellingMissing} />}
           <QualityBar
             lead={lead}
             canEdit={canEdit}
@@ -1829,6 +1834,27 @@ function StatusBar({
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** Under the status band on a Counselling Done lead: what the status means, and what is still blank. */
+function CounsellingNote({ missing }: { missing: MissingDetail[] }) {
+  return (
+    <div className="mb-md rounded-xl border border-outline-variant bg-surface-container-lowest px-md py-sm text-label-sm text-on-surface-variant">
+      {missing.length > 0 && (
+        <p className="mb-xs font-semibold text-on-surface">
+          Counselling Done still needs: {missing.map((m) => MISSING_LABEL[m]).join(", ")}.
+        </p>
+      )}
+      <details>
+        <summary className="cursor-pointer">When to use Counselling Done</summary>
+        <ul className="mt-xs list-disc pl-lg space-y-[2px]">
+          {COUNSELLED_RULE.map((rule) => (
+            <li key={rule}>{rule}</li>
+          ))}
+        </ul>
+      </details>
     </div>
   );
 }

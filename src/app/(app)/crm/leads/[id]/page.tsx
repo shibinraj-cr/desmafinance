@@ -1,3 +1,4 @@
+import { COUNSELLED_STATUS_CODE, isAgreedNextStep, missingDetails } from "@/lib/crm-qualified";
 import type { Prisma } from "@prisma/client";
 import Link from "next/link";
 import { headers } from "next/headers";
@@ -265,6 +266,17 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
   // the Use / Dismiss box. Best-effort: never stops the page loading.
   const waDetails = await leadWaDetails(lead.id).catch(() => null);
 
+  // The reminder under the status band. `tasks` holds everything an editor may see.
+  const counselledAt = lead.subStatusSince;
+  const counsellingMissing =
+    lead.subStatus?.code === COUNSELLED_STATUS_CODE && counselledAt
+      ? missingDetails({
+          hasService: !!lead.serviceId,
+          hasQualification: !!lead.qualificationId,
+          hasNextStep: tasks.some((t) => isAgreedNextStep({ dueAt: t.dueAt, createdAt: t.createdAt, byPerson: !!t.createdById }, counselledAt)),
+        })
+      : null;
+
   return (
     <>
       <TopBar
@@ -299,6 +311,7 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
           referral={referral}
           enrollment={enrollment}
           waDetails={waDetails}
+          counsellingMissing={counsellingMissing}
           access={{
             isAdmin: access.isAdmin,
             canAssign: access.canAssign,

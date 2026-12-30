@@ -44,7 +44,7 @@ export const GET = withApiHandler(async (req: Request) => {
   const page = Math.max(1, parseInt(sp.get("page") || "1", 10) || 1);
   const pageSize = Math.min(200, Math.max(1, parseInt(sp.get("pageSize") || "50", 10) || 50));
 
-  const where = buildLeadWhere(leadFilterParamsFromQuery(sp, { isBde: access.isBde, userId }));
+  const where = buildLeadWhere(leadFilterParamsFromQuery(sp, { isBde: access.isBde, userId, canSeeQualified: access.canBulkStatus }));
   const orderBy = leadOrderBy(leadSortFromQuery(sp));
 
   const [rows, total] = await Promise.all([
