@@ -1,7 +1,7 @@
 /**
  * The database side of the Qualified rule (crm-qualified.ts): the hourly job
- * that records it, and the numbers on the settings card. Internal only: nothing
- * here is sent to Meta.
+ * that records it, and the numbers on the settings card. Nothing here sends to
+ * Meta; meta-capi-data.ts does, when it is on.
  */
 import type { Prisma } from "@prisma/client";
 import { CRM_QUALIFIED_RUN_KEY, META_LEAD_ID_PROBLEM_KEY, getSetting, setSetting } from "./app-settings";

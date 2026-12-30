@@ -42,6 +42,10 @@
       "schedule": "*/5 * * * *"
     },
     {
+      "path": "/api/cron/meta-capi",
+      "schedule": "35 * * * *"
+    },
+    {
       "path": "/api/cron/crm-qualified",
       "schedule": "20 * * * *"
     },

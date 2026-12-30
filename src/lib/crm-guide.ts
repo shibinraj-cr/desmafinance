@@ -151,6 +151,13 @@ export const CRM_GUIDE_CHANGES: GuideChange[] = [
   {
     date: "2026-12-30",
     section: "stages",
+    title: "If a candidate says not to share with Meta",
+    detail:
+      "On the lead page, press **Edit** in the summary, tick **Don't share with Meta** and save. DesGro then stops telling Meta how that enquiry is going. It doesn't change anything else on the lead.",
+  },
+  {
+    date: "2026-12-30",
+    section: "stages",
     title: "What Counselling Done means",
     detail:
       "Use the status **Counselling Done** only after a real two-way call or chat where you confirmed the qualification, the candidate wants a service we offer, and you agreed a next step with a date. The lead page now shows what is still blank: service, qualification or next follow-up.",

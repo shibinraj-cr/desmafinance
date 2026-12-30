@@ -851,6 +851,7 @@ function summaryDraftFrom(lead: LeadRow) {
     country: lead.country ?? "",
     studyDestination: lead.studyDestination ?? "",
     temperature: lead.temperature ?? "",
+    metaShareOptOut: lead.metaShareOptOut,
     statusId: lead.status.id,
   };
 }
@@ -935,6 +936,7 @@ function SummaryCard({
       country: draft.country,
       studyDestination: isStudyAbroad ? draft.studyDestination : undefined,
       temperature: draft.temperature,
+      metaShareOptOut: draft.metaShareOptOut,
       statusId: draft.statusId,
     };
     // Only what changed since Edit was pressed. The qualification's free text
@@ -1185,6 +1187,10 @@ function SummaryCard({
               ))}
             </select>
           </Field>
+          <label className="flex items-center gap-sm text-body-sm text-on-surface">
+            <input type="checkbox" checked={draft.metaShareOptOut} onChange={(e) => setDraft({ ...draft, metaShareOptOut: e.target.checked })} />
+            Don&apos;t share with Meta (the candidate asked)
+          </label>
           <div className="flex justify-end gap-base">
             <button type="button" className={secondaryBtn} disabled={busy} onClick={() => setEditing(false)}>
               Cancel
@@ -1233,6 +1239,7 @@ function SummaryCard({
               }
             />
           )}
+          {lead.metaShareOptOut && <Row label="Sharing" value="Not shared with Meta" />}
           {lead.age !== null && <Row label="Age" value={`${lead.age} yrs`} />}
           <Row label="Country" value={lead.country ?? "—"} />
           <Row label="Country Code" value={countryCodeFor(lead.country ?? "") || "—"} />

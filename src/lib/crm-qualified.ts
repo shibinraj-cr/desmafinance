@@ -3,8 +3,8 @@
  *
  * A lead is Qualified once a consultant has marked it Counselling Done AND the
  * lead holds a service, a qualification and a follow-up with a date. DesGro
- * works this out; nobody ticks it. It is an internal record: nothing here is
- * sent to Meta.
+ * works this out; nobody ticks it. Sending it to Meta is separate, and off
+ * unless an admin turns it on (meta-capi.ts).
  */
 
 import { istDayKey } from "./dates";
@@ -58,9 +58,14 @@ export type StatusChange = { at: Date; actorId: string | null; code: string | nu
 
 /** The first Counselling Done that wasn't taken back within the hour. `changes` oldest first. */
 export function firstCounselled(changes: StatusChange[]): StatusChange | null {
+  return firstLastingMark(changes, COUNSELLED_STATUS_CODE);
+}
+
+/** The first time a status was set and not taken back within the hour. */
+export function firstLastingMark(changes: StatusChange[], code: string): StatusChange | null {
   for (let i = 0; i < changes.length; i++) {
     const c = changes[i];
-    if (c.code !== COUNSELLED_STATUS_CODE) continue;
+    if (c.code !== code) continue;
     const next = changes[i + 1];
     const undone =
       !!next &&
