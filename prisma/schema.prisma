@@ -6396,6 +6396,38 @@ model FinanceDocShare {
   @@index([folderId])
 }
 
+// ─── Marketing agency portal ─────────────────────────────────────────────────
+
+/// A sign-in for an outside marketing agency. Deliberately NOT a User: it opens
+/// /agency and nothing else, so no DesGro page or API can ever accept it.
+model AgencyLogin {
+  id           String          @id @default(cuid())
+  /// The agency's name, shown on its dashboard.
+  name         String
+  username     String          @unique
+  passwordHash String
+  active       Boolean         @default(true)
+  /// Wrong passwords in a row; ten locks the login for 15 minutes.
+  failedCount  Int             @default(0)
+  lockedUntil  DateTime?
+  lastLoginAt  DateTime?
+  createdById  String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  sessions     AgencySession[]
+}
+
+/// Only the hash of the cookie is kept, so a database read can't sign anyone in.
+model AgencySession {
+  tokenHash String      @id
+  loginId   String
+  login     AgencyLogin @relation(fields: [loginId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime    @default(now())
+
+  @@index([loginId])
+}
+
 // ─── Executive — Meeting Notes ───────────────────────────────────────────────
 // Leadership meeting record: what was discussed, what was decided, and who owes
 // what by when. Shared across admins (the Executive module is admin-only), not

@@ -10,6 +10,7 @@ import { WhatsAppModuleCard } from "./whatsapp-module";
 import { EmailSenderCard } from "./email-sender";
 import { InstagramCard } from "./instagram";
 import { WaDetailsChaseCard } from "./wa-details-chase";
+import { AgencyAccessCard } from "./agency-access";
 
 type StatusRow = {
   id: string;
@@ -91,7 +92,7 @@ const qualErrors: Record<string, string> = {
   in_use: "Qualification is used by leads — deactivate instead.",
 };
 
-type TabKey = "statuses" | "sub_statuses" | "qualifications" | "quality_reasons" | "capture" | "whatsapp" | "wa_module" | "wa_chase" | "instagram" | "remarketing" | "email";
+type TabKey = "statuses" | "sub_statuses" | "qualifications" | "quality_reasons" | "capture" | "whatsapp" | "wa_module" | "wa_chase" | "instagram" | "remarketing" | "email" | "agency";
 
 // One tab per settings section. `group` is a soft caption shown above the active
 // panel so the old "Reference data / Integrations" split isn't lost.
@@ -110,6 +111,7 @@ const TABS: { key: TabKey; label: string; icon: string; group: string }[] = [
   { key: "instagram", label: "Instagram & Messenger", icon: "photo_camera", group: "Integrations" },
   { key: "remarketing", label: "Re-marketing", icon: "campaign", group: "Integrations" },
   { key: "email", label: "Email Sender", icon: "forward_to_inbox", group: "Integrations" },
+  { key: "agency", label: "Agency Access", icon: "handshake", group: "Integrations" },
 ];
 
 const TAB_KEYS = new Set<string>(TABS.map((t) => t.key));
@@ -186,6 +188,7 @@ export function SettingsClient({
         {tab === "instagram" && <InstagramCard />}
         {tab === "remarketing" && <RemarketingSettingsCard />}
         {tab === "email" && <EmailSenderCard />}
+        {tab === "agency" && <AgencyAccessCard />}
       </div>
     </div>
   );
