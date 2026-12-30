@@ -25,6 +25,7 @@ import {
   effectiveKind,
   formatInvoiceNo,
   fyCode,
+  invoiceFileName,
   isGstin,
   isIndia,
   isSeriesNumber,
@@ -42,6 +43,7 @@ import {
   setupGaps,
   type AmountsProblem,
   type CorrectionProblem,
+  type ForeignInput,
   type FyStyle,
   type InvoiceEntityCode,
   type InvoiceKind,
@@ -464,7 +466,7 @@ export type IssueInput = {
   intakeMonth: string | null;
   billTo: { name: string; address: string; pin: string; state: string | null; country: string };
   saveToParty: boolean;
-  foreign: { currency: string; amount: number } | null;
+  foreign: ForeignInput | null;
   /**
    * The number Finance saw before clicking Issue. When the series has moved on
    * since (someone else issued one), nothing is issued and they are told.
@@ -474,7 +476,8 @@ export type IssueInput = {
 
 const AMOUNT_PROBLEM: Record<AmountsProblem, string> = {
   amount_not_positive: "The payment amount must be more than zero.",
-  foreign_amount_required: "Enter the amount the candidate paid in that currency.",
+  foreign_amount_required: "Enter the exchange rate, or the amount the candidate paid in that currency.",
+  foreign_rate_invalid: "Enter the exchange rate as rupees for one unit of the currency, e.g. 66.18.",
   foreign_currency_invalid: "Enter a three-letter currency code other than INR, e.g. CAD.",
   foreign_not_allowed: "A domestic invoice is in rupees. Pick EXP for a foreign-currency invoice.",
 };
@@ -614,6 +617,7 @@ async function prepare(db: Db, input: IssueInput, settings: InvoiceSettings): Pr
       invoiceDate: input.invoiceDate,
       paymentTerm: PAYMENT_TERM,
       currency: amounts.currency,
+      exchangeRate: layout === "dipl-exp" && amounts.currency !== "INR" ? amounts.exchangeRate : null,
       issuer: {
         legalName: entity.legalName,
         headerLines: entity.headerLines,
@@ -709,6 +713,7 @@ export async function issueInvoice(a: InvoiceAccess, input: IssueInput): Promise
             bankLines: p.pdf.bankLines,
             lutLine: p.pdf.lutLine,
             words: p.pdf.words,
+            exchangeRate: p.pdf.exchangeRate,
           } satisfies InvoiceSnapshot,
           issuedById: a.userId,
         },
@@ -904,15 +909,9 @@ export async function correctInvoiceNumber(
 
 // ── reading ──────────────────────────────────────────────────────────────────
 
-/** "D/DIPL/26-27/0525" → "D-DIPL-26-27-0525.pdf" */
-export function invoiceFileName(number: string, cancelled = false): string {
-  const base = number.replace(/[\\/:*?"<>|\s]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "") || "invoice";
-  return `${base}${cancelled ? "-CANCELLED" : ""}.pdf`;
-}
-
 /** The stored file for a download, after checking the viewer may have it. Logs every download. */
 export async function invoiceDownload(userId: string, perms: Permissions, id: string) {
-  const inv = await prisma.invoice.findUnique({ where: { id }, select: { id: true, number: true, status: true, partyId: true } });
+  const inv = await prisma.invoice.findUnique({ where: { id }, select: { id: true, number: true, status: true, partyId: true, billToName: true } });
   if (!inv) throw notFound();
   const via = canSeePage(perms, INVOICES_PAGE) ? "finance" : inv.partyId ? await partyViewerAccess(userId, perms, inv.partyId) : null;
   if (!via) throw forbidden("You can download invoices for your own candidates only.");
@@ -922,7 +921,7 @@ export async function invoiceDownload(userId: string, perms: Permissions, id: st
     (await prisma.invoiceFile.findUnique({ where: { invoiceId_kind: { invoiceId: id, kind: "original" } } }));
   if (!file) throw notFound();
   await recordAudit({ entityType: "Invoice", entityId: id, action: "DOWNLOAD", userId, changes: { number: inv.number, via } });
-  return { bytes: new Uint8Array(file.bytes), filename: invoiceFileName(inv.number, cancelled) };
+  return { bytes: new Uint8Array(file.bytes), filename: invoiceFileName(inv.billToName, inv.number, cancelled) };
 }
 
 const INVOICE_LIST_SELECT = {

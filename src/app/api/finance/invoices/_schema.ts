@@ -16,7 +16,7 @@ export const IssueBody = z.object({
     country: z.string().max(80).default("India"),
   }),
   saveToParty: z.boolean().default(true),
-  foreign: z.object({ currency: z.string().max(3), amount: z.number().finite() }).nullable().optional(),
+  foreign: z.object({ currency: z.string().max(3), amount: z.number().finite().nullable().optional(), rate: z.number().finite().nullable().optional() }).nullable().optional(),
   /** The number the form showed; issuing refuses if the series has moved on since. */
   expectedNumber: z.string().max(40).nullable().optional(),
 });

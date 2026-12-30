@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { ToInvoiceRow } from "@/lib/invoices/server";
-import { SERIES_LABEL, computeInvoiceAmounts, defaultDescription, fyCode, isIndia, seriesKeyFor, type InvoiceEntityCode, type InvoiceKind, type SeriesKey } from "@/lib/invoices/core";
+import { SERIES_LABEL, computeInvoiceAmounts, currencyName, defaultDescription, fyCode, isIndia, round2, seriesKeyFor, type ForeignInput, type InvoiceEntityCode, type InvoiceKind, type SeriesKey } from "@/lib/invoices/core";
 import { GST_STATES, gstStateByName } from "@/lib/invoices/gst-states";
 import { Callout, Field, Modal, api, btnCls, fmtDate, inputCls, primaryBtnCls } from "@/components/partner-commissions/ui";
 import type { InvoicesPageData } from "./client";
@@ -38,13 +38,24 @@ export function IssueDialog({
   const [intakeMonth, setIntakeMonth] = useState("");
   const [currency, setCurrency] = useState(entity === "DLLC" ? "AED" : "");
   const [foreignAmount, setForeignAmount] = useState("");
+  const [rate, setRate] = useState("");
+  // The rupees received are fixed, so the rate and the amount follow each
+  // other: whichever was typed last is sent, the other is worked out.
+  const [typed, setTyped] = useState<"rate" | "amount">("rate");
   const [saveToParty, setSaveToParty] = useState(true);
   const [busy, setBusy] = useState<null | "preview" | "issue">(null);
   const [error, setError] = useState<string | null>(null);
 
   const india = isIndia(country);
   const effective: InvoiceKind = entity === "DLLC" ? "DOM" : kind;
-  const wantsForeign = entity === "DLLC" || (effective === "EXP" && (currency.trim() !== "" || foreignAmount.trim() !== ""));
+  const wantsForeign = entity === "DLLC" || (effective === "EXP" && (currency.trim() !== "" || foreignAmount.trim() !== "" || rate.trim() !== ""));
+  const foreign = useMemo<ForeignInput | null>(() => {
+    if (!wantsForeign) return null;
+    const code = currency.trim().toUpperCase();
+    return entity === "DIPL" && typed === "rate" && rate.trim() !== ""
+      ? { currency: code, rate: Number(rate) || 0 }
+      : { currency: code, amount: Number(foreignAmount) || 0 };
+  }, [wantsForeign, currency, entity, typed, rate, foreignAmount]);
   const st = india ? gstStateByName(state) : null;
   const amounts = useMemo(
     () =>
@@ -53,10 +64,22 @@ export function IssueDialog({
         kind: effective,
         receivedInr: row.amount,
         sameState: !!st && st.code === data.issuerStateCode,
-        foreign: wantsForeign ? { currency: currency.trim().toUpperCase(), amount: Number(foreignAmount) || 0 } : null,
+        foreign,
       }),
-    [entity, effective, row.amount, st, data.issuerStateCode, wantsForeign, currency, foreignAmount],
+    [entity, effective, row.amount, st, data.issuerStateCode, foreign],
   );
+  function typeRate(v: string) {
+    setTyped("rate");
+    setRate(v);
+    const n = Number(v);
+    setForeignAmount(n > 0 ? String(round2(row.amount / n)) : "");
+  }
+  function typeAmount(v: string) {
+    setTyped("amount");
+    setForeignAmount(v);
+    const n = Number(v);
+    setRate(n > 0 ? String(Math.round((row.amount / n) * 1e6) / 1e6) : "");
+  }
   const seriesKey = seriesKeyFor(entity, effective);
 
   // The number this invoice gets, asked of the server for this series and
@@ -93,7 +116,7 @@ export function IssueDialog({
     intakeMonth: effective === "EXP" ? intakeMonth || null : null,
     billTo: { name, address, pin, state: india ? state || null : state || null, country },
     saveToParty,
-    foreign: wantsForeign ? { currency: currency.trim().toUpperCase(), amount: Number(foreignAmount) || 0 } : null,
+    foreign,
     expectedNumber: exactNumber,
   };
 
@@ -221,11 +244,14 @@ export function IssueDialog({
         </Field>
         {effective === "EXP" && entity === "DIPL" && (
           <>
-            <Field label="Paid in currency" hint="Leave empty to invoice in rupees">
-              <input className={inputCls} value={currency} maxLength={3} placeholder="e.g. CAD" onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
+            <Field label="Foreign currency" hint={currencyName(currency.trim()) ?? "Three-letter code; leave empty to invoice in rupees"}>
+              <input className={inputCls} value={currency} maxLength={3} placeholder="e.g. CAD" list="invoice-currencies" onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
             </Field>
-            <Field label="Amount in that currency">
-              <input className={inputCls} inputMode="decimal" value={foreignAmount} onChange={(e) => setForeignAmount(e.target.value)} />
+            <Field label="Exchange rate" hint={`Rupees for 1 ${currency.trim() || "unit of the currency"}`}>
+              <input className={inputCls} inputMode="decimal" value={rate} placeholder="e.g. 66.18" onChange={(e) => typeRate(e.target.value)} />
+            </Field>
+            <Field label="Amount in that currency" hint="Worked out from the rate, or type it to work out the rate">
+              <input className={inputCls} inputMode="decimal" value={foreignAmount} onChange={(e) => typeAmount(e.target.value)} />
             </Field>
             <Field label="Intake month" hint="Optional">
               <input className={inputCls} value={intakeMonth} onChange={(e) => setIntakeMonth(e.target.value)} />
@@ -238,6 +264,13 @@ export function IssueDialog({
           </Field>
         )}
       </div>
+      <datalist id="invoice-currencies">
+        {["AUD", "CAD", "NZD", "GBP", "EUR", "USD", "AED", "SAR", "QAR", "OMR", "KWD", "BHD", "SGD"].map((c) => (
+          <option key={c} value={c}>
+            {currencyName(c)}
+          </option>
+        ))}
+      </datalist>
       <datalist id="invoice-countries">
         {["India", "Australia", "Canada", "New Zealand", "United Kingdom", "Ireland", "United Arab Emirates", "Saudi Arabia", "Qatar", "Oman", "Kuwait", "Bahrain", "Singapore", "United States"].map((c) => (
           <option key={c} value={c} />
@@ -255,7 +288,11 @@ export function IssueDialog({
         {"problem" in amounts ? (
           <span className="text-on-surface-variant">
             {amounts.problem === "foreign_amount_required"
-              ? "Enter the amount received in that currency."
+              ? entity === "DLLC"
+                ? "Enter the amount received in AED."
+                : "Enter the exchange rate, or the amount received in that currency."
+              : amounts.problem === "foreign_rate_invalid"
+                ? "Enter the exchange rate in rupees, e.g. 66.18."
               : amounts.problem === "foreign_currency_invalid"
                 ? "Enter a three-letter currency code, e.g. CAD."
                 : "Check the amounts."}

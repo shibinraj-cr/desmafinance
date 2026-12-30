@@ -99,6 +99,7 @@ export type InvoiceAmounts = {
 export type AmountsProblem =
   | "amount_not_positive"
   | "foreign_amount_required"
+  | "foreign_rate_invalid"
   | "foreign_currency_invalid"
   | "foreign_not_allowed";
 
@@ -107,6 +108,21 @@ export function isCurrencyCode(v: string): boolean {
   return /^[A-Z]{3}$/.test(v);
 }
 
+/** "CAD" → "Canadian Dollar"; null when the code isn't a known currency. */
+export function currencyName(code: string): string | null {
+  if (!isCurrencyCode(code)) return null;
+  return new Intl.DisplayNames(["en"], { type: "currency", fallback: "none" }).of(code) ?? null;
+}
+
+/**
+ * What Finance enters for a foreign-currency invoice: the amount in that
+ * currency, or the exchange rate (rupees per unit) to work it out from the
+ * rupees received. The rate wins if both arrive, so the two can never disagree.
+ */
+export type ForeignInput = { currency: string; amount?: number | null; rate?: number | null };
+
+const round6 = (n: number): number => Math.round(n * 1e6) / 1e6;
+
 export function computeInvoiceAmounts(input: {
   entity: InvoiceEntityCode;
   kind: InvoiceKind;
@@ -114,16 +130,21 @@ export function computeInvoiceAmounts(input: {
   /** DIPL domestic only: the candidate is in the issuer's state. */
   sameState: boolean;
   /** What the candidate paid in a foreign currency: required for DLLC, optional for export. */
-  foreign: { currency: string; amount: number } | null;
+  foreign: ForeignInput | null;
 }): InvoiceAmounts | { problem: AmountsProblem } {
   const receivedInr = round2(input.receivedInr);
   if (!(receivedInr > 0)) return { problem: "amount_not_positive" };
   const kind = effectiveKind(input.entity, input.kind);
 
-  const inForeign = (f: { currency: string; amount: number }): InvoiceAmounts | { problem: AmountsProblem } => {
+  const inForeign = (f: ForeignInput): InvoiceAmounts | { problem: AmountsProblem } => {
     const currency = f.currency.trim().toUpperCase();
     if (!isCurrencyCode(currency) || currency === "INR") return { problem: "foreign_currency_invalid" };
-    const amount = round2(f.amount);
+    let typedRate: number | null = null;
+    if (f.rate != null) {
+      typedRate = round6(f.rate);
+      if (!(typedRate > 0 && typedRate < 1e6)) return { problem: "foreign_rate_invalid" };
+    }
+    const amount = round2(typedRate != null ? receivedInr / typedRate : (f.amount ?? 0));
     if (!(amount > 0)) return { problem: "foreign_amount_required" };
     return {
       currency,
@@ -133,7 +154,7 @@ export function computeInvoiceAmounts(input: {
       igst: 0,
       total: amount,
       receivedInr,
-      exchangeRate: Math.round((receivedInr / amount) * 1e6) / 1e6,
+      exchangeRate: typedRate ?? round6(receivedInr / amount),
     };
   };
 
@@ -415,6 +436,18 @@ export function amountInWords(amount: number, currency: string): string {
   const w = CURRENCY_WORDS[cur];
   if (w) return `${wholeInWords(whole, false)} ${w.unit}${minor ? ` and ${under100(minor)} ${w.minor}` : ""}`;
   return `${cur} ${wholeInWords(whole, false)}${minor ? ` and ${under100(minor)} Cents` : ""}`;
+}
+
+// ── the file's name ──────────────────────────────────────────────────────────
+
+/** "Test Candidate", "D/DIPL/26-27/0525" → "Test Candidate - D-DIPL-26-27-0525.pdf" */
+export function invoiceFileName(customer: string, number: string, cancelled = false): string {
+  const name = customer
+    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[. ]+|[. ]+$/g, "");
+  const no = number.replace(/[\\/:*?"<>|\s]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "") || "invoice";
+  return `${name ? `${name} - ` : ""}${no}${cancelled ? "-CANCELLED" : ""}.pdf`;
 }
 
 // ── the ledger row behind an invoice ─────────────────────────────────────────

@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, degrees, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
+import { currencyName } from "./core";
 
 /**
  * A candidate invoice as a PDF, laid out like DESMA's own invoices: yellow
@@ -28,6 +29,8 @@ export type InvoicePdfInput = {
   invoiceDate: string; // YYYY-MM-DD
   paymentTerm: string;
   currency: string;
+  /** Rupees per unit of `currency`, printed on a foreign-currency export invoice. Null prints the currency code alone. */
+  exchangeRate?: number | null;
   issuer: {
     legalName: string;
     headerLines: string;
@@ -169,6 +172,18 @@ export function totalText(input: Pick<InvoicePdfInput, "layout" | "currency" | "
   return `${plain(input.total)}(${plain(input.receivedInr)})`;
 }
 
+/** The currency's name and the rate on an export invoice: "CAD (Canadian Dollar)", "1 CAD = INR 66.177". */
+export function currencyDetails(input: Pick<InvoicePdfInput, "currency" | "exchangeRate">): Array<[string, string]> {
+  const { currency, exchangeRate } = input;
+  if (currency === "INR" || !exchangeRate) return [["Currency:", currency]];
+  const name = currencyName(currency);
+  const rate = exchangeRate.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 6 });
+  return [
+    ["Currency:", name ? `${currency} (${name})` : currency],
+    ["Exchange Rate:", `1 ${currency} = INR ${rate}`],
+  ];
+}
+
 /** "₹" at the left of a cell, the figure at its right, as on the D/DIPL sample. */
 function rupeeCell(page: PDFPage, fonts: Fonts, x: number, w: number, y: number, figure: string, size: number, bold = false) {
   if (fonts.rupee) {
@@ -304,7 +319,7 @@ export async function buildCandidateInvoicePdf(input: InvoicePdfInput): Promise<
     ["Invoice Date:", slashDate(input.invoiceDate)],
     ["Payment Term:", input.paymentTerm],
   ];
-  if (input.layout === "dipl-exp") details.push(["Currency:", input.currency]);
+  if (input.layout === "dipl-exp") details.push(...currencyDetails(input));
   if (input.placeOfSupply) details.push(["Place of Supply:", input.placeOfSupply]);
   let dy = top;
   const labelX = 392;

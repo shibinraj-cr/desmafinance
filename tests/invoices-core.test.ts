@@ -3,6 +3,7 @@ import {
   amountInWords,
   billToLines,
   computeInvoiceAmounts,
+  invoiceFileName,
   defaultDescription,
   formatInvoiceNo,
   fyCode,
@@ -75,6 +76,16 @@ describe("computeInvoiceAmounts", () => {
     const a = computeInvoiceAmounts({ entity: "DIPL", kind: "EXP", receivedInr: 41300, sameState: false, foreign: { currency: "cad", amount: 624.08 } });
     expect(a).toMatchObject({ currency: "CAD", total: 624.08, taxable: 624.08, cgst: 0, sgst: 0, igst: 0, receivedInr: 41300 });
     expect("exchangeRate" in a && a.exchangeRate).toBeCloseTo(66.177, 3);
+  });
+
+  it("DIPL export from a typed exchange rate: keeps the rate and works the amount out", () => {
+    const fx = (foreign: { currency: string; amount?: number; rate?: number }) =>
+      computeInvoiceAmounts({ entity: "DIPL", kind: "EXP", receivedInr: 41300, sameState: false, foreign });
+    expect(fx({ currency: "CAD", rate: 66.18 })).toMatchObject({ currency: "CAD", total: 624.06, receivedInr: 41300, exchangeRate: 66.18 });
+    expect(fx({ currency: "CAD", rate: 66.18, amount: 1 })).toMatchObject({ total: 624.06, exchangeRate: 66.18 });
+    expect(fx({ currency: "CAD", rate: 0 })).toEqual({ problem: "foreign_rate_invalid" });
+    expect(fx({ currency: "CAD", rate: -5 })).toEqual({ problem: "foreign_rate_invalid" });
+    expect(fx({ currency: "CAD" })).toEqual({ problem: "foreign_amount_required" });
   });
 
   it("DIPL export without a foreign amount stays in rupees, with no GST", () => {
@@ -240,6 +251,14 @@ describe("notInvoiceableReason", () => {
     expect(notInvoiceableReason({ ...ok, paymentMode: "Wio Bank" }, { ...opts, activeBanks: ["Axis Bank"] })).toBe("bank_off");
     expect(notInvoiceableReason({ ...ok, date: "2026-11-30" }, opts)).toBe("before_cutover");
     expect(notInvoiceableReason(ok, { ...opts, startsOn: null })).toBe("no_cutover");
+  });
+});
+
+describe("invoiceFileName", () => {
+  it("puts the customer's name before the number, without characters a file name can't hold", () => {
+    expect(invoiceFileName("Test Candidate", "D/DIPL/26-27/0525")).toBe("Test Candidate - D-DIPL-26-27-0525.pdf");
+    expect(invoiceFileName(' Test:  "A/B"\r\nCandidate. ', "E/DIPL/26-27/0001", true)).toBe("Test A B Candidate - E-DIPL-26-27-0001-CANCELLED.pdf");
+    expect(invoiceFileName("", "D/DIPL/26-27/0525")).toBe("D-DIPL-26-27-0525.pdf");
   });
 });
 
