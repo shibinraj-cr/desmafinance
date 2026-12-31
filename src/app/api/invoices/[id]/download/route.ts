@@ -1,4 +1,5 @@
 import { withApiHandler } from "@/lib/api";
+import { contentDisposition } from "@/lib/finance-docs";
 import { unauthorized } from "@/lib/http-error";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { invoiceDownload } from "@/lib/invoices/server";
@@ -18,7 +19,7 @@ export const GET = withApiHandler(async (req: Request, { params }: { params: { i
   return new Response(bytes, {
     headers: {
       "content-type": "application/pdf",
-      "content-disposition": `${inline ? "inline" : "attachment"}; filename="${filename}"`,
+      "content-disposition": contentDisposition(inline ? "inline" : "attachment", filename),
       "cache-control": "private, no-store",
       "x-content-type-options": "nosniff",
     },

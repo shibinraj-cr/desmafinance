@@ -132,6 +132,16 @@ describe("candidate invoice PDF", () => {
     expect(issuedGstin("DLLC", snap("32AAAAA0000A1Z5"), "32BBBBB0000B1Z5")).toBeNull();
   });
 
+  it("prints the currency's name and the exchange rate on a foreign-currency export invoice", async () => {
+    const exp = { layout: "dipl-exp", tax: null, currency: "CAD", amount: 624.06, total: 624.06, receivedInr: 41300 } as const;
+    const text = await pageText(await buildCandidateInvoicePdf(input({ ...exp, exchangeRate: 66.18 })));
+    expect(text).toContain("CAD (Canadian Dollar)");
+    expect(text).toContain("1 CAD = INR 66.18");
+    // Issued before the rate was printed: a rebuild must not add it.
+    expect(await pageText(await buildCandidateInvoicePdf(input(exp)))).not.toContain("Exchange Rate");
+    expect(await pageText(await buildCandidateInvoicePdf(input({ ...exp, currency: "INR", exchangeRate: null })))).not.toContain("Exchange Rate");
+  });
+
   it("stamps a copy and leaves the original untouched", async () => {
     const original = await buildCandidateInvoicePdf(input());
     const before = Buffer.from(original).toString("base64");

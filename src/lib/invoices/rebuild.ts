@@ -23,6 +23,8 @@ export type InvoiceSnapshot = {
   bankLines: string[];
   lutLine: string | null;
   words: string;
+  /** Export in a foreign currency. Absent on invoices issued before the rate was printed, so a rebuild leaves it out. */
+  exchangeRate?: number | null;
 };
 
 type Money = Prisma.Decimal | number;
@@ -72,6 +74,7 @@ export function pdfInputFromIssued(
     invoiceDate: at.invoiceDate,
     paymentTerm: PAYMENT_TERM,
     currency: row.currency,
+    exchangeRate: snap.exchangeRate ?? null,
     issuer: { ...snap.issuer, gstin: issuedGstin(row.entityCode, snap, at.entityGstin) },
     billTo: { name: row.billToName, lines: row.billToAddress.split("\n").filter(Boolean) },
     description: row.description,
