@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 import { AGENCY_COOKIE, AGENCY_SESSION_SECONDS, agencySignIn } from "@/lib/agency-auth";
 import { clientIp } from "@/lib/hiring/audit";
 import { rateLimit } from "@/lib/hiring/rate-limit";
-import { siteBaseUrl } from "@/lib/site-url";
 
 export const dynamic = "force-dynamic";
 
 /** POST /api/agency/login — the sign-in form on /agency. One answer for every failure. */
 export async function POST(req: Request) {
-  const back = (error?: string) => NextResponse.redirect(new URL(error ? `/agency?error=${error}` : "/agency", siteBaseUrl(req)), { status: 303 });
+  // A path, not a full address: the site answers on www but is configured without
+  // it, and form-action 'self' blocks a form that redirects from one to the other.
+  const back = (error?: string) => new NextResponse(null, { status: 303, headers: { Location: error ? `/agency?error=${error}` : "/agency" } });
   if (!rateLimit(`agency:login:${clientIp() ?? "unknown"}`, 10, 10 * 60_000).ok) return back("wait");
 
   const form = await req.formData().catch(() => null);
