@@ -30,6 +30,7 @@ model User {
   reviewedApprovals       PendingApproval[]     @relation("reviewedApprovals")
   // Lead Pulse relations
   leadPulseRole           LeadPulseRole?
+  phoneCheck              MobilePhoneCheck?
   leadPulseEntries        LeadPulseDailyEntry[] @relation("LeadPulseEntries")
   leadPulseMeta           LeadPulseDailyMeta[]  @relation("LeadPulseMeta")
   leadPulseMetaReviewed   LeadPulseDailyMeta[]  @relation("LeadPulseMetaReviewed")
@@ -420,6 +421,23 @@ model PartyService {
 // (l1 / l2 / supervisor) via LeadPulseRole, distinct from DESFIN's
 // general Role record on User.
 // ──────────────────────────────────────────────────────────────────────
+
+/// The phone a person last opened the DesGro app on, reported by the app itself:
+/// decides which phones can record calls (src/lib/phone-check.ts). One row per
+/// person, the latest phone wins. No phone number, IMEI or other identifier.
+model MobilePhoneCheck {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 'android' | 'ios'
+  platform      String
+  manufacturer  String?
+  model         String?
+  osVersion     String?
+  /// Package name of the default Phone app. Null from app versions that can't read it.
+  dialerPackage String?
+  reportedAt    DateTime @default(now())
+}
 
 model LeadPulseRole {
   id              String   @id @default(cuid())
