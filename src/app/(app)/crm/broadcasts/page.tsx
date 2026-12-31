@@ -45,7 +45,7 @@ export default async function CrmBroadcastsPage() {
     );
   }
 
-  const [provider, config, statuses, services, sources, consultants] = await Promise.all([
+  const [provider, config, statuses, services, sources, consultants, countryGroups] = await Promise.all([
     getWaProvider(),
     getBroadcastConfig(),
     prisma.crmLeadStatus.findMany({
@@ -58,6 +58,12 @@ export default async function CrmBroadcastsPage() {
     // The same consultant list the Leads page filters by, so a campaign can be
     // aimed at one BDE's (or several BDEs') leads.
     getAssignableBdes(),
+    // Only countries leads actually carry, as on the Leads page filter.
+    prisma.lead.groupBy({
+      by: ["country"],
+      where: { country: { not: null } },
+      orderBy: { country: "asc" },
+    }),
   ]);
 
   // Approved templates from the WABA when the transport can list them; the
@@ -85,6 +91,7 @@ export default async function CrmBroadcastsPage() {
           services={services}
           sources={sources}
           consultants={consultants.map((c) => ({ id: c.userId, label: c.displayName }))}
+          countries={countryGroups.map((g) => g.country).filter((c): c is string => !!c)}
         />
       </div>
     </>
