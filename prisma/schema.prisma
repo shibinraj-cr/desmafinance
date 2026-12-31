@@ -31,6 +31,10 @@ model User {
   // Lead Pulse relations
   leadPulseRole           LeadPulseRole?
   phoneCheck              MobilePhoneCheck?
+  callRecorder            CallRecorder?
+  phoneCalls              PhoneCall[]           @relation("PhoneCallBde")
+  phoneCallsDeleted       PhoneCall[]           @relation("PhoneCallDeletedBy")
+  callRecordingAccess     CallRecordingAccess[]
   leadPulseEntries        LeadPulseDailyEntry[] @relation("LeadPulseEntries")
   leadPulseMeta           LeadPulseDailyMeta[]  @relation("LeadPulseMeta")
   leadPulseMetaReviewed   LeadPulseDailyMeta[]  @relation("LeadPulseMetaReviewed")
@@ -437,6 +441,77 @@ model MobilePhoneCheck {
   /// Package name of the default Phone app. Null from app versions that can't read it.
   dialerPackage String?
   reportedAt    DateTime @default(now())
+}
+
+/// Whether a person's work phone sends its calls to DesGro. An admin switches it
+/// on (`enabled`), the person agrees in the app (`acceptedAt`); nothing is sent
+/// before both. The rest is what the phone last said about itself.
+model CallRecorder {
+  id          String    @id @default(cuid())
+  userId      String    @unique
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enabled     Boolean   @default(false)
+  enabledAt   DateTime?
+  /// Who switched it on: told about missing recordings and delete requests.
+  enabledById String?
+  acceptedAt  DateTime?
+  /// Android permissions, as the phone last reported them.
+  callLogOk   Boolean?
+  audioOk     Boolean?
+  lastSyncAt  DateTime?
+}
+
+/// One call on a BDE's work phone, from the phone's own call log, and the
+/// recording the phone's dialer made of it (src/lib/call-recording.ts).
+model PhoneCall {
+  id                String                @id @default(cuid())
+  userId            String
+  user              User                  @relation("PhoneCallBde", fields: [userId], references: [id], onDelete: Cascade)
+  /// 'incoming' | 'outgoing'
+  direction         String
+  /// The other person's number; null when it was withheld.
+  phone             String?
+  phoneE164         String?
+  startedAt         DateTime
+  /// Talk time. 0 = not answered.
+  durationSec       Int                   @default(0)
+  /// Null while nobody in the CRM has this number.
+  leadId            String?
+  lead              Lead?                 @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  /// 'unanswered' | 'waiting' | 'missing' | 'uploaded' | 'deleted'
+  status            String
+  blobPathname      String?
+  contentType       String?
+  sizeBytes         Int?
+  uploadedAt        DateTime?
+  /// The BDE says this was a personal call.
+  deleteRequestedAt DateTime?
+  deletedAt         DateTime?
+  deletedById       String?
+  deletedBy         User?                 @relation("PhoneCallDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  createdAt         DateTime              @default(now())
+  accessLog         CallRecordingAccess[]
+
+  // The phone re-sends its recent calls; the same call must not be filed twice.
+  @@unique([userId, startedAt])
+  @@index([leadId, startedAt])
+  @@index([phoneE164])
+  @@index([status, startedAt])
+  @@index([startedAt])
+}
+
+/// Who played or deleted a recording, and when.
+model CallRecordingAccess {
+  id     String    @id @default(cuid())
+  callId String
+  call   PhoneCall @relation(fields: [callId], references: [id], onDelete: Cascade)
+  userId String?
+  user   User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// 'play' | 'delete'
+  action String
+  at     DateTime  @default(now())
+
+  @@index([callId, at])
 }
 
 model LeadPulseRole {
@@ -3370,6 +3445,7 @@ model Lead {
   waConversations       WaConversation[]
   igContacts            IgContact[]
   voxbayCalls           VoxbayCall[]
+  phoneCalls            PhoneCall[]
   waBroadcastRecipients WaBroadcastRecipient[]
   taskReminders         CrmTaskReminder[]
   esignRequests         EsignRequest[]

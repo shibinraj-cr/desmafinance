@@ -1,9 +1,11 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { TopBar } from "@/components/TopBar";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { getCrmAccess } from "@/lib/crm-rbac";
 import { VERDICT_LABEL, dialerLabel, phoneName, recordingVerdict, type PhoneVerdict } from "@/lib/phone-check";
+import { RecordingSwitch } from "./recording-switch";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +16,18 @@ const PILL: Record<PhoneVerdict, string> = {
 };
 
 const dateTime = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
+
+type Recorder = { enabled: boolean; acceptedAt: Date | null; callLogOk: boolean | null; audioOk: boolean | null; lastSyncAt: Date | null };
+
+/** What still stands between "on" and recordings arriving. */
+function recordingState(r: Recorder | null): string {
+  if (!r?.enabled) return "Off";
+  if (!r.acceptedAt) return "On. Waiting for the BDE to agree in the app";
+  if (!r.lastSyncAt) return "Agreed. Waiting for the first call";
+  if (r.callLogOk === false) return "Call log permission is off on the phone";
+  if (r.audioOk === false) return "Audio files permission is off on the phone";
+  return `Working. Phone last checked in ${dateTime.format(r.lastSyncAt)}`;
+}
 
 /** Which phone each active BDE uses the DesGro app on, and whether it can record calls. */
 export default async function PhonesPage() {
@@ -36,7 +50,7 @@ export default async function PhonesPage() {
 
   const bdes = await prisma.leadPulseRole.findMany({
     where: { active: true, role: { in: ["l1", "l2"] }, user: { isActive: true } },
-    select: { userId: true, displayName: true, role: true, user: { select: { phoneCheck: true } } },
+    select: { userId: true, displayName: true, role: true, user: { select: { phoneCheck: true, callRecorder: true } } },
     orderBy: { displayName: "asc" },
   });
   const rows = bdes.map((b) => {
@@ -52,8 +66,11 @@ export default async function PhonesPage() {
       <div className="p-margin space-y-lg">
         <p className="text-body-md text-on-surface-variant">
           {rows.length} active BDEs: {count("likely")} likely to work, {count("test")} to test, {count("no")} can&apos;t
-          record, {waiting} not reported. A phone reports itself when the BDE opens the DesGro app. Nothing is being
-          recorded, and only a test call proves a phone works.
+          record, {waiting} not reported. A phone reports itself when the BDE opens the DesGro app. Only a test call proves a
+          phone works. Recording is on for {rows.filter((r) => r.user.callRecorder?.enabled).length}.{" "}
+          <Link href="/crm/call-recordings" className="font-semibold text-primary hover:underline">
+            See the recordings →
+          </Link>
         </p>
         <div className="overflow-x-auto rounded-xl border border-outline-variant bg-surface-container-lowest">
           <table className="w-full text-left text-body-md">
@@ -65,6 +82,7 @@ export default async function PhonesPage() {
                 <th className="p-md">Phone app</th>
                 <th className="p-md">Can record?</th>
                 <th className="p-md">Reported</th>
+                <th className="p-md">Recording</th>
               </tr>
             </thead>
             <tbody>
@@ -93,6 +111,10 @@ export default async function PhonesPage() {
                       No report yet. Ask them to close and reopen the DesGro app.
                     </td>
                   )}
+                  <td className="p-md">
+                    <div className="mb-1 max-w-[14rem] text-label-sm text-on-surface-variant">{recordingState(r.user.callRecorder)}</div>
+                    <RecordingSwitch userId={r.userId} name={r.displayName} enabled={!!r.user.callRecorder?.enabled} />
+                  </td>
                 </tr>
               ))}
             </tbody>

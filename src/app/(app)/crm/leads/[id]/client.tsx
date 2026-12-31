@@ -202,6 +202,7 @@ const ACTIVITY_ICON: Record<string, string> = {
   DM_SENT: "chat",
   CALL_LOGGED: "call",
   VOXBAY_CALL: "phone_in_talk",
+  PHONE_CALL: "phone_in_talk",
   PARTY_LINKED: "link",
   TASK_CREATED: "add_task",
   TASK_COMPLETED: "task_alt",
@@ -1637,7 +1638,10 @@ function ActivityCard({ activity }: { activity: ActivityRow }) {
             {activity.note}
           </p>
         )}
-        {activity.recordingUrl && (
+        {activity.recordingUrl?.startsWith("/") && (
+          <audio controls preload="none" src={activity.recordingUrl} className="mt-xs h-9 w-full max-w-sm" />
+        )}
+        {activity.recordingUrl && !activity.recordingUrl.startsWith("/") && (
           <a
             href={activity.recordingUrl}
             target="_blank"

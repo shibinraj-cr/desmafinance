@@ -388,6 +388,14 @@ export const MODULES: AppModule[] = [
         group: "INBOX",
       },
       {
+        // Calls recorded on the BDEs' work phones. Managers only: Admin and
+        // Marketing Admin, or a role granted this page. The page re-checks.
+        href: "/crm/call-recordings",
+        label: "Call Recordings",
+        icon: "call_log",
+        group: "INBOX",
+      },
+      {
         // Lead Handling Check: what candidates answered when WhatsApp asked them,
         // a day after assignment, whether the consultant contacted them. Every
         // CRM user (see canSeePage): Admin and Marketing Admin see all BDEs and
