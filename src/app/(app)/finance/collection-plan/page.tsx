@@ -24,6 +24,28 @@ function parseDateParam(s: string | undefined, endOfDay = false): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
+type StatusFilter = "all" | "pending" | "completed";
+
+const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "pending", label: "Pending" },
+  { key: "completed", label: "Completed" },
+];
+
+function parseStatusParam(s: string | undefined): StatusFilter {
+  return s === "pending" || s === "completed" ? s : "all";
+}
+
+/** List URL carrying whichever filters are set. */
+function listHref(f: { from?: string; to?: string; status: StatusFilter }): string {
+  const q = new URLSearchParams();
+  if (f.from) q.set("from", f.from);
+  if (f.to) q.set("to", f.to);
+  if (f.status !== "all") q.set("status", f.status);
+  const qs = q.toString();
+  return qs ? `${PAGE}?${qs}` : PAGE;
+}
+
 function statusBadge(s: string): { label: string; cls: string } {
   switch (s) {
     case "received":
@@ -40,7 +62,7 @@ function statusBadge(s: string): { label: string; cls: string } {
 export default async function CollectionPlanListPage({
   searchParams,
 }: {
-  searchParams?: { from?: string; to?: string };
+  searchParams?: { from?: string; to?: string; status?: string };
 }) {
   const { perms } = await getCurrentUserAndPermissions();
   if (!perms) redirect("/login");
@@ -54,6 +76,8 @@ export default async function CollectionPlanListPage({
   const inRange = (d: Date) =>
     (!fromDate || d >= fromDate) && (!toDate || d <= toDate);
 
+  const statusFilter = parseStatusParam(searchParams?.status);
+
   const plans = await prisma.collectionPlan.findMany({
     orderBy: [{ createdAt: "desc" }],
     include: {
@@ -63,7 +87,7 @@ export default async function CollectionPlanListPage({
     },
   });
 
-  const rows = plans
+  const rangeRows = plans
     .map((p) => {
       // When a range is active, only count installments due within it — so the
       // tiles and per-row totals reflect just that window.
@@ -78,6 +102,8 @@ export default async function CollectionPlanListPage({
       return {
         plan: p,
         insts,
+        // First installment still to be collected; none means the plan is complete.
+        nextDue: insts.find((i) => i.status === "pending" || i.status === "submitted"),
         receivedCount: insts.filter((i) => i.status === "received").length,
         total: sum(),
         received: sum("received"),
@@ -87,6 +113,16 @@ export default async function CollectionPlanListPage({
     })
     // With a range applied, hide plans that have nothing due in the window.
     .filter((r) => !rangeActive || r.insts.length > 0);
+
+  // A cancelled plan (e.g. an un-enrolled candidate) keeps its unpaid
+  // installments but is neither pending nor completed: it shows under All only.
+  const live = rangeRows.filter((r) => r.plan.status !== "cancelled");
+  const byStatus: Record<StatusFilter, typeof rangeRows> = {
+    all: rangeRows,
+    pending: live.filter((r) => r.nextDue),
+    completed: live.filter((r) => !r.nextDue),
+  };
+  const rows = byStatus[statusFilter];
 
   const summary = {
     plans: rows.length,
@@ -120,6 +156,10 @@ export default async function CollectionPlanListPage({
           method="get"
           className="flex flex-wrap items-end gap-md bg-surface-container-lowest border border-outline-variant rounded-xl p-md"
         >
+          {/* Keep the status filter when a new date range is applied. */}
+          {statusFilter !== "all" && (
+            <input type="hidden" name="status" value={statusFilter} />
+          )}
           <label className="flex flex-col text-caption text-on-surface-variant uppercase tracking-wide">
             From (due date)
             <input
@@ -148,7 +188,7 @@ export default async function CollectionPlanListPage({
           </button>
           {rangeActive && (
             <Link
-              href="/finance/collection-plan"
+              href={listHref({ status: statusFilter })}
               className="px-md py-sm border border-outline-variant rounded-md text-body-md text-on-surface-variant hover:bg-surface-container-low"
             >
               Clear
@@ -162,6 +202,27 @@ export default async function CollectionPlanListPage({
           )}
         </form>
 
+        <nav aria-label="Filter by status" className="flex flex-wrap gap-sm">
+          {STATUS_FILTERS.map((f) => {
+            const active = f.key === statusFilter;
+            return (
+              <Link
+                key={f.key}
+                href={listHref({ from: fromVal, to: toVal, status: f.key })}
+                aria-current={active ? "page" : undefined}
+                className={
+                  "px-md py-sm rounded-md text-body-md border " +
+                  (active
+                    ? "bg-primary text-on-primary border-primary font-semibold"
+                    : "border-outline-variant text-on-surface-variant hover:bg-surface-container-low")
+                }
+              >
+                {f.label} ({byStatus[f.key].length})
+              </Link>
+            );
+          })}
+        </nav>
+
         <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-gutter">
           <Tile label={rangeActive ? "Expected (in range)" : "Expected"} value={summary.totalExpected} />
           <Tile label="Received" value={summary.totalReceived} tone="success" />
@@ -172,9 +233,11 @@ export default async function CollectionPlanListPage({
         <div className="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden">
           {rows.length === 0 ? (
             <div className="p-xl text-center text-on-surface-variant">
-              {rangeActive
-                ? "No installments due in the selected date range."
-                : "No collection plans yet. Start one for an upcoming candidate receivable."}
+              {rangeRows.length > 0
+                ? `No ${statusFilter} collection plans${rangeActive ? " in the selected date range" : ""}.`
+                : rangeActive
+                  ? "No installments due in the selected date range."
+                  : "No collection plans yet. Start one for an upcoming candidate receivable."}
             </div>
           ) : (
             <div className="max-h-[calc(100vh-300px)] overflow-auto">
@@ -192,10 +255,7 @@ export default async function CollectionPlanListPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map(({ plan, total, received, insts, receivedCount }) => {
-                    const nextDue = insts.find(
-                      (i) => i.status === "pending" || i.status === "submitted",
-                    );
+                  {rows.map(({ plan, total, received, insts, nextDue, receivedCount }) => {
                     return (
                       <tr
                         key={plan.id}
@@ -223,7 +283,16 @@ export default async function CollectionPlanListPage({
                           {inr(received)}
                         </td>
                         <td className="px-md py-sm whitespace-nowrap">
-                          {nextDue ? (
+                          {plan.status === "cancelled" ? (
+                            <span
+                              className={
+                                "inline-block px-xs py-0.5 rounded-md text-xs font-medium " +
+                                statusBadge("cancelled").cls
+                              }
+                            >
+                              Cancelled
+                            </span>
+                          ) : nextDue ? (
                             <span className="text-caption text-on-surface-variant">
                               Next: {fmtDate(nextDue.expectedDate)}{" "}
                               <span
