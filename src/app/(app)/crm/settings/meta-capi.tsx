@@ -48,7 +48,7 @@ export function MetaCapiCard() {
       const res = await fetch("/api/crm/meta-capi", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       const d = await res.json().catch(() => null);
       if (!res.ok) {
-        setError(d?.error ?? "That didn't work. Try again.");
+        setError(d?.message ?? "That didn't work. Try again.");
         return;
       }
       setR(d as CapiReport);

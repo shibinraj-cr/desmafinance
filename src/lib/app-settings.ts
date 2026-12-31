@@ -51,6 +51,10 @@ export const CRM_QUALIFIED_RUN_KEY = "crm_qualified_last_run";
 export const META_CAPI_CONFIG_KEY = "meta_capi_config";
 export const META_CAPI_TOKEN_KEY = "meta_capi_token_sealed";
 export const META_CAPI_RUN_KEY = "meta_capi_last_run";
+/** Leads read straight from Meta: JSON {mode, pageId, pageName, since, liveSince}, the sealed token, and the last run. */
+export const META_DIRECT_CONFIG_KEY = "meta_direct_config";
+export const META_DIRECT_TOKEN_KEY = "meta_direct_token_sealed";
+export const META_DIRECT_RUN_KEY = "meta_direct_last_run";
 
 /**
  * User id of the CRM/marketing supervisor who is notified (and owns the

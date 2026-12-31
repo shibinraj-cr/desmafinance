@@ -17,7 +17,7 @@ const VERSION = "v1";
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-export type SecretPurpose = "statement-password" | "gmail-refresh-token" | "statement-url" | "meta-ads-token" | "meta-capi-token";
+export type SecretPurpose = "statement-password" | "gmail-refresh-token" | "statement-url" | "meta-ads-token" | "meta-capi-token" | "meta-leads-token";
 
 function key(): Buffer {
   const dedicated = process.env.BANK_SECRETS_KEY?.trim();

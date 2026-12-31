@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { MetaRotationCard } from "./meta-rotation";
 import { QualifiedCard } from "./qualified";
 import { MetaCapiCard } from "./meta-capi";
+import { MetaDirectCard } from "./meta-direct";
 
 type Source = {
   key: string;
@@ -491,6 +492,8 @@ export function IntegrationsCard() {
 
           {/* Round-robin for Meta leads: below the tab rules, which win over it */}
           <MetaRotationCard refreshKey={data.routes.map((r) => `${r.source}|${r.campaign}`).join("\n")} />
+
+          <MetaDirectCard />
 
           <QualifiedCard />
 

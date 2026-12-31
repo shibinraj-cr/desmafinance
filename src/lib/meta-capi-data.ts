@@ -102,6 +102,16 @@ async function post(datasetId: string, token: string, events: OutgoingEvent[], t
 const metaOf = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 
+/**
+ * Entries that arrived after sending was first turned on. The direct connection
+ * links some entries days after they were filled in, so the form's own date has
+ * to be after it too.
+ */
+const sharedFrom = (liveSince: Date, captured: Date = liveSince) => ({
+  capturedAt: { gte: captured },
+  OR: [{ submittedAt: null }, { submittedAt: { gte: liveSince } }],
+});
+
 /** Queue what has newly happened. A step already queued for an entry is skipped by its id. */
 async function queueNew(liveSince: Date, now: Date): Promise<number> {
   const since = new Date(Math.max(liveSince.getTime(), now.getTime() - MAX_AGE_MS));
@@ -109,14 +119,14 @@ async function queueNew(liveSince: Date, now: Date): Promise<number> {
   const push = (metaLeadId: string, milestone: Milestone, occurredAt: Date) =>
     rows.push({ id: eventIdFor(metaLeadId, milestone), metaLeadId, milestone, occurredAt });
 
-  const fresh = await prisma.metaLeadLink.findMany({ where: { capturedAt: { gte: since } }, select: { metaLeadId: true, capturedAt: true } });
+  const fresh = await prisma.metaLeadLink.findMany({ where: sharedFrom(liveSince, since), select: { metaLeadId: true, capturedAt: true } });
   for (const l of fresh) push(l.metaLeadId, "lead", l.capturedAt);
 
   const types = ["SUB_STATUS_CHANGED", "STATUS_CHANGED", "QUALITY_RATED", "ENROLLED"];
   const [touched, pipelineStage, statuses] = await Promise.all([
     prisma.lead.findMany({
       where: {
-        metaLeadLinks: { some: { capturedAt: { gte: liveSince } } },
+        metaLeadLinks: { some: sharedFrom(liveSince) },
         OR: [{ qualified: { qualifiedAt: { gte: since } } }, { activities: { some: { type: { in: types }, occurredAt: { gte: since } } } }],
       },
       select: { id: true },
@@ -135,7 +145,7 @@ async function queueNew(liveSince: Date, now: Date): Promise<number> {
         qualityRating: true,
         status: { select: { code: true } },
         qualified: { select: { qualifiedAt: true } },
-        metaLeadLinks: { where: { capturedAt: { gte: liveSince } }, select: { metaLeadId: true, capturedAt: true } },
+        metaLeadLinks: { where: sharedFrom(liveSince), select: { metaLeadId: true, capturedAt: true } },
         activities: {
           where: { type: { in: types }, occurredAt: { gte: since } },
           orderBy: { occurredAt: "asc" },
