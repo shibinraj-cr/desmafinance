@@ -56,6 +56,8 @@ type FormInitial = {
   source: string[];
   /** Consultant userIds, plus "unassigned" for leads with no consultant. */
   assignee: string[];
+  /** Country names as stored on the lead ("India", "Australia"). */
+  country: string[];
   variableMap: Record<string, string>;
   engagedWithinDays: string;
   headerMediaType: "image" | "video" | "document" | null;
@@ -100,6 +102,7 @@ export function BroadcastsClient({
   services,
   sources,
   consultants,
+  countries,
 }: {
   providerLabel: string;
   canBroadcast: boolean;
@@ -112,6 +115,7 @@ export function BroadcastsClient({
   services: Opt[];
   sources: Opt[];
   consultants: Opt[];
+  countries: string[];
 }) {
   const [rows, setRows] = useState<BroadcastRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -163,6 +167,7 @@ export function BroadcastsClient({
         service: listParam(seg.service as string | string[] | undefined),
         source: listParam(seg.source as string | string[] | undefined),
         assignee: listParam(seg.assignee as string | string[] | undefined),
+        country: listParam(seg.country as string | string[] | undefined),
         variableMap: d.broadcast.variableMap ?? {},
         engagedWithinDays: Number.isFinite(engaged) && engaged > 0 ? String(engaged) : "",
         // Round-trip the persisted kind, not just the URL: it is the fallback
@@ -227,6 +232,7 @@ export function BroadcastsClient({
           services={services}
           sources={sources}
           consultants={consultants}
+          countries={countries}
           broadcastId={editing?.id}
           initial={editing?.initial}
           onReload={load}
@@ -487,6 +493,7 @@ function BroadcastForm({
   services,
   sources,
   consultants,
+  countries,
   broadcastId,
   initial,
   onReload,
@@ -499,6 +506,7 @@ function BroadcastForm({
   services: Opt[];
   sources: Opt[];
   consultants: Opt[];
+  countries: string[];
   broadcastId?: string;
   initial?: FormInitial;
   onReload: () => void;
@@ -519,6 +527,7 @@ function BroadcastForm({
   const [service, setService] = useState<string[]>(initial?.service ?? []);
   const [source, setSource] = useState<string[]>(initial?.source ?? []);
   const [assignee, setAssignee] = useState<string[]>(initial?.assignee ?? []);
+  const [country, setCountry] = useState<string[]>(initial?.country ?? []);
   const [engagedDays, setEngagedDays] = useState<string>(initial?.engagedWithinDays ?? "");
   const [headerMediaUrl, setHeaderMediaUrl] = useState<string>(initial?.headerMediaUrl ?? "");
   const [variableMap, setVariableMap] = useState<Record<string, string>>(initial?.variableMap ?? {});
@@ -538,6 +547,9 @@ function BroadcastForm({
       .filter((v) => v !== "unassigned" && !consultants.some((c) => c.id === v))
       .map((v) => ({ value: v, label: "Former consultant" })),
   ];
+  // Keep a draft's saved country visible (and removable) even when no lead
+  // carries that value any more.
+  const countryOptions = [...countries, ...country.filter((c) => !countries.includes(c))].map((c) => ({ value: c, label: c }));
   // Stored as JSON and read back as LeadFilterParams, which takes one value or
   // several per key — so a segment can be "Study Abroad OR Nursing".
   const segment: Record<string, unknown> = {};
@@ -547,6 +559,7 @@ function BroadcastForm({
   // The Leads page's consultant filter (buildLeadWhere `assignee`): userIds, and
   // "unassigned" for leads nobody owns. Empty = every consultant.
   if (assignee.length) segment.assignee = assignee;
+  if (country.length) segment.country = country;
   // Only leads who messaged us within N days — the deliverability lever.
   if (engagedDays) segment.engagedWithinDays = Number(engagedDays);
 
@@ -800,6 +813,13 @@ function BroadcastForm({
                 onChange={setAssignee}
                 searchable
               />
+              <MultiSelect
+                placeholder="Any country"
+                options={countryOptions}
+                selected={country}
+                onChange={setCountry}
+                searchable
+              />
               <select
                 value={engagedDays}
                 onChange={(e) => setEngagedDays(e.target.value)}
@@ -821,6 +841,13 @@ function BroadcastForm({
                   {" "}
                   <span className="font-medium">Consultant</span> matches the lead&apos;s current owner; leads in the
                   centralised marketing pool have no owner, so they only match <span className="font-medium">Unassigned</span>.
+                </>
+              )}
+              {country.length > 0 && (
+                <>
+                  {" "}
+                  <span className="font-medium">Country</span> matches the country saved on the lead; leads with no country
+                  filled in are left out.
                 </>
               )}
             </p>
