@@ -22,6 +22,13 @@ import { COUNSELLED_RULE } from "./crm-qualified";
 import { MODULES, ROLE_PERMISSIONS } from "./modules";
 import { LEAD_TEMPERATURES, QUALIFICATION_OTHER_MAX, STATUS_STALE_DAYS, TASK_TYPES } from "./crm";
 import { LEAD_QUALITIES, QUALITY_DUE_AFTER_DAYS, QUALITY_REMIND_EVERY_MINUTES } from "./crm-lead-quality";
+import {
+  REMARKETING_LATE_GAP_DAYS,
+  REMARKETING_LIGHT_ATTEMPT_DAYS,
+  REMARKETING_MIN_ATTEMPT_DAYS,
+  REMARKETING_MIN_CALL_DAYS,
+  REMARKETING_MIN_DAYS,
+} from "./crm-remarketing-rule";
 import { CALL_OUTCOME_LABEL } from "./crm-outcome";
 import { UNCONTACTED_AFTER_MINUTES, UNCONTACTED_REMIND_EVERY_MINUTES } from "./crm-uncontacted-alarm";
 import { CONVERSION_TARGET_PCT, FIRST_RESPONSE_FAST_HOURS, RESPONSE_SLA_HOURS, SCORE_BANDS, SCORE_WEIGHTS } from "./crm-score";
@@ -101,6 +108,8 @@ export type GuideFacts = {
   remarketingCapDays: number;
   followUpCapOn: boolean;
   remarketingCapOn: boolean;
+  /** The rule on when a consultant may park a lead (src/lib/crm-remarketing-rule.ts). */
+  remarketingRuleOn: boolean;
   remarketingOn: boolean;
   remarketingOffsets: number[];
   /** WhatsApp details auto-ask (src/lib/crm-wa-chase.ts): true only when it is live. */
@@ -161,6 +170,12 @@ export const CRM_GUIDE_CHANGES: GuideChange[] = [
     title: "What Counselling Done means",
     detail:
       "Use the status **Counselling Done** only after a real two-way call or chat where you confirmed the qualification, the candidate wants a service we offer, and you agreed a next step with a date. The lead page now shows what is still blank: service, qualification or next follow-up.",
+  },
+  {
+    date: "2026-12-29",
+    section: "time-limits",
+    title: "When you can move a lead to Re-marketing",
+    detail: `A lead now needs ${REMARKETING_MIN_DAYS} days with you, contact on ${REMARKETING_MIN_ATTEMPT_DAYS} different days (calls on at least ${REMARKETING_MIN_CALL_DAYS} of them) and a reason before it can go to Re-marketing. The lead page shows your **Touch points** so far and when the next is due. Log every call with **Log call**: opening a WhatsApp chat doesn't count.`,
   },
   {
     date: "2026-12-29",
@@ -1390,6 +1405,26 @@ export function crmGuideSections(f: GuideFacts, canSee: (href: string) => boolea
             [RM, `After ${days(f.remarketingCapDays)} in ${RM} the lead moves to ${CENTRAL}.`, f.remarketingCapOn ? "**On**" : "Off"],
           ],
         },
+        ...(f.remarketingRuleOn
+          ? [
+              {
+                kind: "steps" as const,
+                title: `Before you can move a lead to ${RM}`,
+                items: [
+                  `It has been with you for ${days(REMARKETING_MIN_DAYS)}.`,
+                  `You contacted the candidate on ${REMARKETING_MIN_ATTEMPT_DAYS} different days, with a call on at least ${REMARKETING_MIN_CALL_DAYS} of them. Several contacts in one day count once. Two of the days must come after the first week, at least ${REMARKETING_LATE_GAP_DAYS} days apart.`,
+                  `Follow the dates the lead page suggests under **Touch points**: day 1, 2, 4 and 7, then the Saturday after, then a week later. A missed day can be made up on another day.`,
+                  `Log every call with **Log call**. A WhatsApp, Instagram or Messenger message sent from the Inbox counts, and so does an email sent from the CRM; opening a WhatsApp chat, a wrong number and an agreement email don't.`,
+                  `Leads assigned to you before this rule started need ${REMARKETING_LIGHT_ATTEMPT_DAYS} different days instead of ${REMARKETING_MIN_ATTEMPT_DAYS}.`,
+                  "You give the reason when the CRM asks. It is saved as a note on the lead.",
+                ],
+              },
+              {
+                kind: "text" as const,
+                text: `The same applies to ${CENTRAL}. If the candidate refused, isn't eligible or the number is wrong, don't wait: close the lead with the right stage.`,
+              },
+            ]
+          : []),
         {
           kind: "text",
           text: "When a lead is moved you lose it, its tasks and its WhatsApp chat, and you get a notification. A lead that comes back from the central pool always goes to a **different** consultant.",
@@ -1743,6 +1778,19 @@ export function crmGuideQuiz(f: GuideFacts): GuideQuizQuestion[] {
       [`By ${SATURDAY_CUTOFF} the same Saturday`, "By midnight on Sunday", "There is no deadline for late leads"],
       "Leads arriving after a cutoff, on a Sunday or a holiday are due at the next working day's cutoff.",
     ),
+    ...(f.remarketingRuleOn
+      ? [
+          q(
+            "remarketing-entry",
+            "When can you move a lead to Re-marketing?",
+            [
+              `After ${REMARKETING_MIN_DAYS} days, contact on ${REMARKETING_MIN_ATTEMPT_DAYS} different days (calls on at least ${REMARKETING_MIN_CALL_DAYS}) and a reason`,
+            ],
+            ["As soon as the first call isn't answered", "After opening a WhatsApp chat with the candidate", "Any time, as long as the lead is yours"],
+            "The CRM checks this from what you logged. Opening a WhatsApp chat doesn't count, because it can't see whether a message was sent.",
+          ),
+        ]
+      : []),
     q(
       "daily-report",
       "When is your Daily Report made?",

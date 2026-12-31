@@ -10,6 +10,7 @@ import {
   REMARKETING_CAP_DAYS,
   runLifecycleSweep,
 } from "@/lib/crm-lifecycle";
+import { isRemarketingRuleOn, remarketingRuleStart } from "@/lib/crm-remarketing-rule-data";
 import { LifecycleClient } from "./client";
 
 export const dynamic = "force-dynamic";
@@ -36,9 +37,11 @@ export default async function LifecyclePage() {
 
   // What a run would do right now with the saved switches, and what switching
   // both on would do — the second is the number to look at before turning on.
-  const [current, ifEnabled] = await Promise.all([
+  const [current, ifEnabled, entryRuleOn, entryRuleSince] = await Promise.all([
     runLifecycleSweep({ dryRun: true }),
     runLifecycleSweep({ dryRun: true, previewAsIfEnabled: true }),
+    isRemarketingRuleOn(),
+    remarketingRuleStart(),
   ]);
 
   return (
@@ -52,6 +55,8 @@ export default async function LifecyclePage() {
             followUpExtensionDays: FOLLOW_UP_EXTENSION_DAYS,
             remarketingCapDays: REMARKETING_CAP_DAYS,
           }}
+          entryRuleOn={entryRuleOn}
+          entryRuleSince={entryRuleSince?.toISOString() ?? null}
           initial={JSON.parse(JSON.stringify(current))}
           ifEnabled={JSON.parse(JSON.stringify(ifEnabled))}
         />

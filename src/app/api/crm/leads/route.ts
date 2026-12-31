@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { withApiHandler } from "@/lib/api";
-import { unauthorized, forbidden, badRequest } from "@/lib/http-error";
+import { unauthorized, forbidden, badRequest, unprocessable } from "@/lib/http-error";
 import { getCurrentUserAndPermissions } from "@/lib/permissions";
 import { getCrmAccess, CANDIDATE_REFERRAL_SOURCE_CODE } from "@/lib/crm-rbac";
 import { recordLeadActivity } from "@/lib/crm-activity";
@@ -26,6 +26,8 @@ import {
 import { recordReInquiry, resolveReInquiryContext, notifySupervisorOfReInquiries } from "@/lib/crm-reinquiry";
 import { recordAssignmentChange } from "@/lib/crm-contact-data";
 import { findOpenHandoversFor, linkHandovers, resolveHandoverSourceId } from "@/lib/crm-handover-data";
+import { isParkingStage, REMARKETING_CREATE_MESSAGE, REMARKETING_NOT_READY_CODE } from "@/lib/crm-remarketing-rule";
+import { isRemarketingRuleOn } from "@/lib/crm-remarketing-rule-data";
 import { validateReferrer } from "@/lib/crm-referral-reward";
 
 export const dynamic = "force-dynamic";
@@ -152,6 +154,10 @@ export const POST = withApiHandler(async (req: Request) => {
         `"${exists.label}" is set by an action (Set deal / Enroll), not at creation.`,
         "status_action_only",
       );
+    }
+    // Same rule as moving a lead there: a brand-new lead hasn't been worked.
+    if (isParkingStage(exists) && !access.canBulkStatus && (await isRemarketingRuleOn())) {
+      throw unprocessable(REMARKETING_CREATE_MESSAGE, REMARKETING_NOT_READY_CODE);
     }
   } else {
     const def = await resolveDefaultStatus();

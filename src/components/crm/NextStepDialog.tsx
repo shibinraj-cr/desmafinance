@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { TASK_TYPES } from "@/lib/crm";
 import { CHANNEL_LABELS, TASK_REMINDER_CHANNELS, type TaskReminderChannel } from "@/lib/crm-task-reminders";
-import { istDayKeyFrom } from "@/lib/dates";
+import { istDayKey, istDayKeyFrom } from "@/lib/dates";
+import { touchDayLabel, type TouchPlan } from "@/lib/crm-touch-plan";
 
 /**
  * "Schedule the next step" dialog shown when a consultant completes the last
@@ -35,6 +36,7 @@ export type NextStepPayload = {
 };
 
 export function NextStepDialog({
+  leadId,
   leadName,
   reminders,
   busy = false,
@@ -42,6 +44,8 @@ export function NextStepDialog({
   onCancel,
   onSubmit,
 }: {
+  /** Whose touch-point schedule suggests the due date. */
+  leadId: string;
   leadName?: string | null;
   /**
    * The auto-reminder defaults, when the caller knows them.
@@ -62,11 +66,30 @@ export function NextStepDialog({
   const [mounted, setMounted] = useState(false);
   const [subject, setSubject] = useState<string>(TASK_TYPES[0]);
   const [due, setDue] = useState<string>(tomorrowISO());
+  const dueTouched = useRef(false);
+  const [suggested, setSuggested] = useState<string | null>(null);
   const [priority, setPriority] = useState("normal");
   const [note, setNote] = useState("");
   const [channels, setChannels] = useState<TaskReminderChannel[]>(reminders?.defaultChannels ?? []);
 
   useEffect(() => setMounted(true), []);
+  // Start from the lead's next touch-point day. Tomorrow stands if there is
+  // none, the read fails, or the consultant has already picked a date.
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/crm/leads/${leadId}/touch-plan`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { plan: TouchPlan | null } | null) => {
+        const date = j?.plan?.bookDate;
+        if (!live || !date) return;
+        setSuggested(date);
+        if (!dueTouched.current) setDue(date);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [leadId]);
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -123,7 +146,21 @@ export function NextStepDialog({
               <label className="mb-[3px] block text-caption font-semibold uppercase tracking-wider text-on-surface-variant">
                 Due date
               </label>
-              <input type="date" value={due} onChange={(e) => setDue(e.target.value)} className={inputCls} />
+              <input
+                type="date"
+                value={due}
+                onChange={(e) => {
+                  dueTouched.current = true;
+                  setDue(e.target.value);
+                }}
+                className={inputCls}
+              />
+              {suggested && (
+                <p className="mt-xs text-caption text-on-surface-variant">
+                  Touch-point schedule: {touchDayLabel(suggested, istDayKey(new Date()))}. Change it if the candidate gave
+                  another date.
+                </p>
+              )}
             </div>
             <div>
               <label className="mb-[3px] block text-caption font-semibold uppercase tracking-wider text-on-surface-variant">

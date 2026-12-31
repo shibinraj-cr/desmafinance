@@ -322,6 +322,7 @@ export function TasksBoard({
               reminders.consultantIds.includes(pendingComplete.lead.assignedToId || access.userId || ""),
             defaultChannels: reminders.defaultChannels,
           }}
+          leadId={pendingComplete.leadId}
           leadName={pendingComplete.lead.candidateName}
           busy={nextBusy}
           error={nextError}

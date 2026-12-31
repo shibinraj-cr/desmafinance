@@ -34,6 +34,7 @@ import { siteBaseUrlFromHeaders } from "@/lib/site-url";
 import { partyViewerAccess } from "@/lib/invoices/server";
 import { leadEnrollment } from "@/lib/crm-enrollment";
 import { leadWaDetails } from "@/lib/crm-wa-chase-data";
+import { loadTouchPlan } from "@/lib/crm-remarketing-rule-data";
 import { LeadDetail } from "./client";
 
 export const dynamic = "force-dynamic";
@@ -266,6 +267,10 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
   // the Use / Dismiss box. Best-effort: never stops the page loading.
   const waDetails = await leadWaDetails(lead.id).catch(() => null);
 
+  // How many touch points the lead has had and when the next is due. The same
+  // reading the Re-marketing refusal uses. Best-effort, like the above.
+  const touchPlan = await loadTouchPlan(lead).catch(() => null);
+
   // The reminder under the status band. `tasks` holds everything an editor may see.
   const counselledAt = lead.subStatusSince;
   const counsellingMissing =
@@ -311,6 +316,7 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
           referral={referral}
           enrollment={enrollment}
           waDetails={waDetails}
+          touchPlan={touchPlan}
           counsellingMissing={counsellingMissing}
           access={{
             isAdmin: access.isAdmin,

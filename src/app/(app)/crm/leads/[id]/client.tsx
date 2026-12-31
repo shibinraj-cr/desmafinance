@@ -26,7 +26,10 @@ import { EnrollSheet } from "@/components/crm/EnrollSheet";
 import type { EnrollmentDTO } from "@/lib/crm-enrollment";
 import { ENROLLMENT_STATUS_LABEL, MIN_FIRST_PAYMENT } from "@/lib/crm-enroll-confirm";
 import { formatEnrollDate } from "@/lib/crm-enroll-date";
+import { RemarketingDialog, remarketingAskFrom, type RemarketingAsk } from "@/components/crm/RemarketingDialog";
 import { NextStepDialog, type NextStepPayload } from "@/components/crm/NextStepDialog";
+import { TouchTracker } from "@/components/crm/TouchTracker";
+import { touchDayLabel, type TouchPlan } from "@/lib/crm-touch-plan";
 import { TaskReminderFields, type TaskReminderPreviewDTO } from "@/components/crm/TaskReminderFields";
 import { reminderStatusLabel, type TaskReminderChannel } from "@/lib/crm-task-reminders";
 import { WaComposer, type WaTemplateOpt } from "@/components/crm/WaComposer";
@@ -377,6 +380,7 @@ export function LeadDetail({
   referral,
   enrollment = null,
   waDetails = null,
+  touchPlan = null,
   counsellingMissing = null,
 }: {
   lead: LeadRow;
@@ -397,6 +401,8 @@ export function LeadDetail({
   enrollment?: EnrollmentDTO | null;
   /** What the WhatsApp details auto-ask filled or suggests (src/lib/crm-wa-chase-data.ts). */
   waDetails?: LeadWaDetails | null;
+  /** Touch points so far and the next date (src/lib/crm-touch-plan.ts). */
+  touchPlan?: TouchPlan | null;
   /** Set while the status is Counselling Done: what the lead still lacks (may be empty). */
   counsellingMissing?: MissingDetail[] | null;
 }) {
@@ -551,6 +557,7 @@ export function LeadDetail({
       {tab === "overview" && (
         <>
           <StageBar lead={lead} statuses={masters.statuses} canEdit={canEdit} onQualityRequired={requireQuality} />
+          {touchPlan && <TouchTracker plan={touchPlan} />}
           <StatusBar lead={lead} subStatuses={masters.subStatuses} canEdit={canEdit} />
           {canEdit && counsellingMissing && <CounsellingNote missing={counsellingMissing} />}
           <QualityBar
@@ -624,6 +631,7 @@ export function LeadDetail({
       {comm === "call" && (
         <CallModal
           lead={lead}
+          touchPlan={touchPlan}
           subStatuses={masters.subStatuses}
           onClose={() => setComm(null)}
           onQualityRequired={requireQuality}
@@ -747,29 +755,43 @@ function StageBar({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  /** A refused move into Re-marketing, and the stage it was for. */
+  const [parkAsk, setParkAsk] = useState<(RemarketingAsk & { statusId: string }) | null>(null);
   const active = statuses.filter((s) => s.kind === "active");
   const currentIdx = active.findIndex((s) => s.id === lead.status.id);
   const isEndState = lead.status.kind === "won" || lead.status.kind === "lost";
 
-  async function setStatus(statusId: string) {
+  async function setStatus(statusId: string, stageNote?: string) {
     if (!canEdit || busy || statusId === lead.status.id) return;
     setBusy(true);
     const res = await fetch(`/api/crm/leads/${lead.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ statusId }),
+      body: JSON.stringify({ statusId, stageNote }),
     });
     setBusy(false);
     if (res.ok) {
+      setParkAsk(null);
       router.refresh();
       return;
     }
-    const j = (await res.json().catch(() => null)) as { error?: string } | null;
+    const j = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+    const ask = remarketingAskFrom(j);
+    setParkAsk(ask && { ...ask, statusId });
     if (j?.error === QUALITY_REQUIRED_CODE) onQualityRequired("overdue");
   }
 
   return (
     <div className="bg-surface-container-lowest border border-outline-variant rounded-xl shadow-sm p-md flex flex-wrap items-center gap-xs">
+      {parkAsk && (
+        <RemarketingDialog
+          key={parkAsk.kind}
+          ask={parkAsk}
+          busy={busy}
+          onClose={() => setParkAsk(null)}
+          onSubmit={(note) => void setStatus(parkAsk.statusId, note)}
+        />
+      )}
       {active.map((s, i) => {
         const reached = !isEndState && currentIdx >= 0 && i <= currentIdx;
         const isCurrent = !isEndState && i === currentIdx;
@@ -888,6 +910,8 @@ function SummaryCard({
   }
 
   // Live age preview from the entered DOB (auto-derived; never sent to the server).
+  /** A refused move into Re-marketing: what is missing, or the reason to give. */
+  const [parkAsk, setParkAsk] = useState<RemarketingAsk | null>(null);
   const draftAge = ageFromDob(draft.dob || null, new Date());
 
   // Study destination only applies to the Study Abroad service.
@@ -907,7 +931,7 @@ function SummaryCard({
       ? qualityGate(qualitySubjectOf(lead), { actorId: userId, now: new Date(), nextStage })
       : null;
 
-  async function save() {
+  async function save(stageNote?: string) {
     setError(null);
     if (!draft.candidateName.trim()) {
       setError("Name is required.");
@@ -949,6 +973,7 @@ function SummaryCard({
       if (changed(k) || along) body[k] = full[k];
     }
     if (qualityAsk) body.quality = qualityPayload(quality);
+    if (stageNote) body.stageNote = stageNote;
     if (!Object.keys(body).length) {
       setEditing(false);
       return;
@@ -961,10 +986,13 @@ function SummaryCard({
     });
     setBusy(false);
     if (!res.ok) {
-      const j = (await res.json().catch(() => ({}))) as { message?: string };
-      setError(j.message || "Failed to save changes.");
+      const j = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      const ask = remarketingAskFrom(j);
+      setParkAsk(ask);
+      if (!ask) setError(j.message || "Failed to save changes.");
       return;
     }
+    setParkAsk(null);
     setEditing(false);
     router.refresh();
   }
@@ -972,6 +1000,15 @@ function SummaryCard({
   return (
     <div className={cardCls}>
       <div className="flex items-center justify-between">
+        {parkAsk && (
+          <RemarketingDialog
+            key={parkAsk.kind}
+            ask={parkAsk}
+            busy={busy}
+            onClose={() => setParkAsk(null)}
+            onSubmit={(note) => void save(note)}
+          />
+        )}
         <CardHeading icon="person" color="#6366f1">Summary</CardHeading>
         {canEdit && !editing && (
           <button
@@ -1195,7 +1232,7 @@ function SummaryCard({
             <button type="button" className={secondaryBtn} disabled={busy} onClick={() => setEditing(false)}>
               Cancel
             </button>
-            <button type="button" className={primaryBtn} disabled={busy} onClick={save}>
+            <button type="button" className={primaryBtn} disabled={busy} onClick={() => void save()}>
               {busy ? "Saving…" : "Save"}
             </button>
           </div>
@@ -3465,11 +3502,13 @@ function toLocalInput(d: Date): string {
  */
 function CallModal({
   lead,
+  touchPlan,
   subStatuses,
   onClose,
   onQualityRequired,
 }: {
   lead: LeadRow;
+  touchPlan: TouchPlan | null;
   subStatuses: DetailMasters["subStatuses"];
   onClose: () => void;
   onQualityRequired: (gate?: QualityGate) => void;
@@ -3480,7 +3519,11 @@ function CallModal({
   const [note, setNote] = useState("");
   const [subStatusId, setSubStatusId] = useState("");
   const [book, setBook] = useState(true);
-  const [dueAt, setDueAt] = useState(() => toLocalInput(followUpPreset("tomorrow", new Date())));
+  // This call is itself today's touch point, so what gets booked is the one after.
+  const touchDate = touchPlan?.afterToday?.date ?? null;
+  const planned = () => (touchDate ? `${touchDate}T10:00` : toLocalInput(followUpPreset("tomorrow", new Date())));
+  const [dueAt, setDueAt] = useState(planned);
+  const [dueTouched, setDueTouched] = useState(false);
   const [subject, setSubject] = useState(suggestedFollowUpSubject("connected"));
   const [subjectTouched, setSubjectTouched] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -3489,7 +3532,10 @@ function CallModal({
   function pickOutcome(o: CallOutcome) {
     setOutcome(o);
     if (!subjectTouched) setSubject(suggestedFollowUpSubject(o));
-    if (o !== "connected") setDueAt(toLocalInput(followUpPreset("later_today", new Date())));
+    if (dueTouched) return;
+    // Not reached: try again today, unless today already had its touch point.
+    const retryToday = o !== "connected" && !(touchDate && touchPlan?.touchedToday);
+    setDueAt(retryToday ? toLocalInput(followUpPreset("later_today", new Date())) : planned());
   }
 
   async function save() {
@@ -3577,18 +3623,39 @@ function CallModal({
         {book && (
           <div className="mt-xs space-y-xs">
             <div className="flex flex-wrap gap-xs">
+              {touchDate && touchPlan?.afterToday && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDueAt(`${touchDate}T10:00`);
+                    setDueTouched(true);
+                  }}
+                  className="h-7 rounded-md border border-primary px-sm text-label-sm font-bold text-on-surface hover:bg-surface-container-low"
+                >
+                  Touch {touchPlan.afterToday.number} · {touchDayLabel(touchDate, istDayKey(new Date()))}
+                </button>
+              )}
               {FOLLOW_UP_PRESETS.map((p) => (
                 <button
                   key={p.value}
                   type="button"
-                  onClick={() => setDueAt(toLocalInput(followUpPreset(p.value, new Date())))}
+                  onClick={() => {
+                    setDueAt(toLocalInput(followUpPreset(p.value, new Date())));
+                    setDueTouched(true);
+                  }}
                   className="h-7 rounded-md border border-outline-variant px-sm text-label-sm hover:bg-surface-container-low"
                 >
                   {p.label}
                 </button>
               ))}
             </div>
-            <input className={inputCls} type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} />
+            <input className={inputCls} type="datetime-local"
+              value={dueAt}
+              onChange={(e) => {
+                setDueAt(e.target.value);
+                setDueTouched(true);
+              }}
+            />
             <input
               className={inputCls}
               value={subject}
@@ -4614,6 +4681,7 @@ function TaskItem({
     <li className="flex items-start gap-sm rounded-lg border border-outline-variant bg-surface-container-low p-md">
       {showNext && (
         <NextStepDialog
+          leadId={leadId}
           leadName={leadName}
           reminders={{ enabled: nextStepEnrolled, defaultChannels: reminders.defaultChannels }}
           busy={busy}

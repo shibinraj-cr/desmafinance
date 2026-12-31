@@ -3,6 +3,14 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import {
+  REMARKETING_LATE_GAP_DAYS,
+  REMARKETING_LIGHT_ATTEMPT_DAYS,
+  REMARKETING_MIN_ATTEMPT_DAYS,
+  REMARKETING_MIN_CALL_DAYS,
+  REMARKETING_MIN_DAYS,
+} from "@/lib/crm-remarketing-rule";
+import { istDayKey } from "@/lib/dates";
 import type { LifecycleLead, LifecycleReviewLead, LifecycleRule } from "@/lib/crm-lifecycle";
 
 type Config = { followUpEnabled: boolean; remarketingEnabled: boolean; followUpSince: string | null };
@@ -36,17 +44,34 @@ async function post(body: unknown): Promise<Record<string, unknown>> {
   return data;
 }
 
-export function LifecycleClient({ rules, initial, ifEnabled }: { rules: Rules; initial: Preview; ifEnabled: Preview }) {
+export function LifecycleClient({
+  rules,
+  entryRuleOn,
+  entryRuleSince,
+  initial,
+  ifEnabled,
+}: {
+  rules: Rules;
+  entryRuleOn: boolean;
+  /** When the full rule started (ISO); older leads are on the lighter one. */
+  entryRuleSince: string | null;
+  initial: Preview;
+  ifEnabled: Preview;
+}) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [followUp, setFollowUp] = useState(initial.config.followUpEnabled);
   const [remarketing, setRemarketing] = useState(initial.config.remarketingEnabled);
+  const [entryRule, setEntryRule] = useState(entryRuleOn);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [extended, setExtended] = useState<Record<string, string>>({});
 
-  const dirty = followUp !== initial.config.followUpEnabled || remarketing !== initial.config.remarketingEnabled;
+  const dirty =
+    followUp !== initial.config.followUpEnabled ||
+    remarketing !== initial.config.remarketingEnabled ||
+    entryRule !== entryRuleOn;
   const dueNow = initial.due.followup_cap + initial.due.remarketing_cap;
 
   function save() {
@@ -54,7 +79,7 @@ export function LifecycleClient({ rules, initial, ifEnabled }: { rules: Rules; i
     setMessage(null);
     start(async () => {
       try {
-        await post({ action: "save", followUpEnabled: followUp, remarketingEnabled: remarketing });
+        await post({ action: "save", followUpEnabled: followUp, remarketingEnabled: remarketing, entryRuleOn: entryRule });
         setMessage("Saved.");
         router.refresh();
       } catch (e) {
@@ -106,7 +131,7 @@ export function LifecycleClient({ rules, initial, ifEnabled }: { rules: Rules; i
       <section className={card}>
         <h2 className="text-title-sm font-semibold text-on-surface">Time limits</h2>
         <p className="mt-xs text-label-sm text-on-surface-variant">
-          Both start switched off. Turn one on only after reading what it will move below. The sweep runs daily; moved
+          The two limits start switched off. Turn one on only after reading what it will move below. The sweep runs daily; moved
           leads lose their consultant and land in {initial.targetLabel ?? "the Centralised pool"}.
         </p>
         <div className="mt-md space-y-sm">
@@ -130,6 +155,20 @@ export function LifecycleClient({ rules, initial, ifEnabled }: { rules: Rules; i
               <strong>Re-marketing: {rules.remarketingCapDays} days.</strong> Counted from when each lead entered
               Re-marketing — switching this on moves the existing backlog on the next run (
               {ifEnabled.due.remarketing_cap} lead{ifEnabled.due.remarketing_cap === 1 ? "" : "s"} today).
+            </span>
+          </label>
+          <label className="flex items-start gap-sm text-label-md text-on-surface">
+            <input type="checkbox" className="mt-1" checked={entryRule} onChange={(e) => setEntryRule(e.target.checked)} />
+            <span>
+              <strong>Before Re-marketing: {REMARKETING_MIN_DAYS} days.</strong> A consultant can move a lead to
+              Re-marketing (or the central pool) only after {REMARKETING_MIN_DAYS} days with it, contact on{" "}
+              {REMARKETING_MIN_ATTEMPT_DAYS} different days (calls on at least {REMARKETING_MIN_CALL_DAYS}, and two of the
+              days after the first week, {REMARKETING_LATE_GAP_DAYS} or more days apart), and a note giving the reason.
+              {entryRuleSince
+                ? ` Leads assigned before ${istDayKey(entryRuleSince)}, when this started, need ${REMARKETING_LIGHT_ATTEMPT_DAYS} different days instead.`
+                : ""}{" "}
+              Switching it back on starts it again from that day. Opening a WhatsApp chat doesn&apos;t count. On by default; admins and the Marketing Admin
+              are not held to it.
             </span>
           </label>
         </div>
