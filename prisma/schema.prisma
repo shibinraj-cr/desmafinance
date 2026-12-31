@@ -7931,6 +7931,31 @@ model MetaCapiEvent {
   @@index([metaLeadId])
 }
 
+/// One lead-form entry read straight from Meta (src/lib/meta-direct-data.ts).
+/// While the sheet still brings the leads in, this only records whether each
+/// entry reached the CRM.
+model MetaFormEntry {
+  metaLeadId  String    @id
+  formId      String
+  formName    String?
+  campaign    String?
+  submittedAt DateTime
+  /// The answers, shaped like a sheet row. Cleared once the enquiry is on a lead, or after 30 days.
+  answers     Json?
+  /// Made with Meta's Lead Ads Testing Tool.
+  isTest      Boolean   @default(false)
+  /// When we saw the enquiry on a CRM lead.
+  arrivedAt   DateTime?
+  /// DesGro brought it in itself, not the sheet.
+  viaDirect   Boolean   @default(false)
+  /// The sheet tab that brought it, when the sheet did.
+  tab         String?
+  createdAt   DateTime  @default(now())
+
+  @@index([arrivedAt, submittedAt])
+  @@index([submittedAt])
+}
+
 /// A lead that met the Qualified rule (src/lib/crm-qualified.ts): counselled,
 /// with a service, a qualification and a dated follow-up. Written once by the
 /// hourly job and never edited, so later changes to the lead don't rewrite it.
