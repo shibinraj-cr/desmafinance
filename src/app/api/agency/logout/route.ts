@@ -1,13 +1,13 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { AGENCY_COOKIE, agencySignOut } from "@/lib/agency-auth";
-import { siteBaseUrl } from "@/lib/site-url";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(req: Request) {
+export async function POST() {
   await agencySignOut(cookies().get(AGENCY_COOKIE)?.value);
-  const res = NextResponse.redirect(new URL("/agency", siteBaseUrl(req)), { status: 303 });
+  // A path, so form-action 'self' holds on www and non-www alike.
+  const res = new NextResponse(null, { status: 303, headers: { Location: "/agency" } });
   res.cookies.set(AGENCY_COOKIE, "", { path: "/", maxAge: 0 });
   return res;
 }
