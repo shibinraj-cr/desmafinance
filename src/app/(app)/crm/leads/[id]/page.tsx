@@ -34,6 +34,8 @@ import { siteBaseUrlFromHeaders } from "@/lib/site-url";
 import { partyViewerAccess } from "@/lib/invoices/server";
 import { leadEnrollment } from "@/lib/crm-enrollment";
 import { leadWaDetails } from "@/lib/crm-wa-chase-data";
+import { callSummary } from "@/lib/call-recording";
+import { canReviewCalls } from "@/lib/call-recording-data";
 import { LeadDetail } from "./client";
 
 export const dynamic = "force-dynamic";
@@ -216,6 +218,29 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
       })
     : activities;
 
+  // Calls from the BDEs' work phones. Everyone sees that a call happened; only
+  // its BDE and the people who review calls can play it. An unlinked call
+  // counts too: the lead may have been added after they spoke.
+  const phoneCalls = await prisma.phoneCall.findMany({
+    where: {
+      OR: [{ leadId: lead.id }, ...(phones.length ? [{ leadId: null, phoneE164: { in: phones } }] : [])],
+    },
+    orderBy: { startedAt: "desc" },
+    take: 100,
+    include: { user: { select: { username: true, leadPulseRole: { select: { displayName: true } } } } },
+  });
+  const reviewsCalls = canReviewCalls(access, perms);
+  const phoneCallRows = phoneCalls.map((c) => ({
+    id: c.id,
+    type: "PHONE_CALL",
+    summary: callSummary(c),
+    note: null,
+    recordingUrl:
+      c.status === "uploaded" && (reviewsCalls || c.userId === userId) ? `/api/crm/call-recordings/${c.id}/audio` : null,
+    actorName: c.user.leadPulseRole?.displayName ?? c.user.username,
+    occurredAt: c.startedAt.toISOString(),
+  }));
+
   const masters = {
     statuses,
     sources,
@@ -298,7 +323,7 @@ export default async function LeadDetailPage({ params }: { params: { id: string 
         <LeadDetail
           lead={serializeLead(lead)}
           notes={notes.map(serializeNote)}
-          timeline={timeline.map((a) => serializeActivity(a, { includeMetadata: false }))}
+          timeline={[...timeline.map((a) => serializeActivity(a, { includeMetadata: false })), ...phoneCallRows]}
           tasks={tasks.map(serializeTask)}
           duplicates={duplicates}
       storyNotes={storyNotes}
